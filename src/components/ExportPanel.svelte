@@ -1,6 +1,6 @@
 <script>
   import { effectById } from '../data/effects.js';
-  import { encodeCanvas, IMAGE_FORMATS, renderImage } from '../lib/exportImage.js';
+  import { encodeCanvas, IMAGE_FORMATS, MAX_AREA, renderImage } from '../lib/exportImage.js';
   import { canShare, download, readableSize, share } from '../lib/media.js';
   import { outSize } from '../engine/polaroid.js';
   import { layout, newClip, newMovie } from '../lib/movie.js';
@@ -22,7 +22,7 @@
   const sizes = $derived([
     ...video ? [['720', '720p', 1280], ['hd', 'HD 1080p', 1920]] : [['hd', 'HD', 1920]],
     ['4k', '4K', 3840], ['asli', 'Ukuran asli', long],
-  ].map(([id, name, target]) => ({ id, name, target, width: Math.round(shape.width * target / long), height: Math.round(shape.height * target / long) })));
+  ].map(([id, name, target]) => [id, name, Math.min(target, Math.floor(long * Math.sqrt(MAX_AREA / (shape.width * shape.height))))]).map(([id, name, target]) => ({ id, name, target, width: Math.round(shape.width * target / long), height: Math.round(shape.height * target / long) })));
   const picked = $derived(sizes.find(s => s.id === size) ?? sizes.find(s => s.id === 'hd'));
   const enlarging = $derived(picked.target > long);
   const lossless = $derived(!video && format === 'png');
@@ -85,7 +85,7 @@
   }
   function collect() {
     const picture = renderImage(item, edit, Math.min(2160, long));
-    store.collection = [...store.collection, { src: `c${store.newId()}`, picture, name: `${effectById.get(edit.effect).name}, ${item.name}` }];
+    store.collection = [...store.collection, { src: store.keepPicture(picture), picture, name: `${effectById.get(edit.effect).name}, ${item.name}` }];
     store.say(`Masuk koleksi kolase, sekarang ${store.collection.length} foto`);
   }
 </script>

@@ -1,3 +1,5 @@
+import { isIPhone } from './proxy.js';
+
 const MB = 1024 * 1024;
 export const LIMITS = { image: 50 * MB, video: 500 * MB, pixels: 80e6 };
 
@@ -65,6 +67,13 @@ async function pictureLength(blob, whole) {
   } catch { return whole; } finally { input.dispose(); }
 }
 
+/** iPhone: foto di atas 16 megapiksel dikecilkan saat dibuka. Kanvasnya tidak sanggup lebih besar, dan memori penuh memutus kartu grafis. */
+async function phoneSize(blob) {
+  const url = URL.createObjectURL(blob), img = new Image();
+  try { img.src = url; await img.decode(); const w = img.naturalWidth, h = img.naturalHeight, k = Math.sqrt(4096 * 4096 / (w * h)); return k < 1 ? { resizeWidth: Math.floor(w * k), resizeHeight: Math.floor(h * k), resizeQuality: 'high' } : {}; }
+  catch { return {}; } finally { URL.revokeObjectURL(url); }
+}
+
 export async function openMedia(file) {
   const type = sniff(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
   if (!type) throw new Error('Jenis file tidak didukung. Gunakan JPG, PNG, WebP, AVIF, MP4, MOV, atau WebM.');
@@ -81,7 +90,7 @@ export async function openMedia(file) {
       return { kind, blob, url, source, preview: source, width: source.videoWidth, height: source.videoHeight, duration: await pictureLength(blob, await lengthOf(source)) };
     } catch (err) { URL.revokeObjectURL(url); throw err; }
   }
-  const source = await createImageBitmap(blob).catch(() => { throw new Error('Foto ini rusak atau tidak bisa dibaca.'); });
+  const source = await createImageBitmap(blob, isIPhone ? await phoneSize(blob) : {}).catch(() => { throw new Error('Foto ini rusak atau tidak bisa dibaca.'); });
   const { width, height } = source;
   if (width * height > LIMITS.pixels) { source.close(); throw new Error('Resolusi foto maksimal 80 megapiksel.'); }
   const k = Math.min(1, 2048 / Math.max(width, height));
@@ -96,7 +105,7 @@ export async function useCopy(media, copy) {
     const source = await loadVideo(url);
     if (!source.videoWidth || Math.abs(source.duration - media.source.duration) > 1.5) throw new Error('Salinan tidak cocok');
     closeMedia(media);
-    return { ...media, url, source, preview: source };
+    return { ...media, url, source, preview: source, copy };
   } catch (err) { console.warn(err); URL.revokeObjectURL(url); return media; }
 }
 

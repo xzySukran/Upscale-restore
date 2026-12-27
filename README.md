@@ -13,6 +13,7 @@ Banyak aplikasi editor mengunci efek, kualitas HD, atau hasil tanpa tanda air di
 - **40 polaroid** yang terpisah dari efek. Fotonya bisa digeser di dalam bingkai.
 - **Video**: pangkas, slow motion otomatis, musik dari file atau diambil dari video, pembaca beat, 257 transisi, 96 animasi.
 - **83 susunan kolase**, 12 di antaranya menyambung untuk Instagram dan TikTok.
+- **Tidak hilang saat reload**: file dan hasil edit tersimpan di browser sampai 7 hari.
 - **Export** dengan ukuran asli Instagram, TikTok, dan WhatsApp supaya hasilnya tetap tajam.
 
 ## Alur kerja

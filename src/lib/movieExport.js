@@ -60,6 +60,7 @@ export async function exportMovie(movie, items, edits, { width, height, fit = mo
       const st = frameState(movie, plan, i / FPS), a = await picture(st.segA, st.timeA, 0, st.seed), b = st.segB && await picture(st.segB, st.timeB, 1, st.seed);
       for (const [id, r] of readers) if (id !== st.segA.clip.id && id !== st.segB?.clip.id) { await r.close(); readers.delete(id); }
       mixer.render(a, b, st, width, height);
+      if (stage.lost || mixer.lost) throw new Error('Memori kartu grafis habis saat membuat video. Tutup aplikasi lain, lalu coba lagi atau pilih ukuran lebih kecil.');
       await video.add(i / FPS, 1 / FPS);
       onProgress?.((i + 1) / count);
     }

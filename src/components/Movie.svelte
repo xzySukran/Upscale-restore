@@ -1,6 +1,7 @@
 <script>
   import { onMount, untrack } from 'svelte';
   import { transitionById } from '../data/transitions.js';
+  import { keepAlive } from '../engine/alive.js';
   import { Mixer } from '../engine/mix.js';
   import { Stage } from '../engine/stage.js';
   import { beatsOf, frameState, layout, movieSize, speedAt } from '../lib/movie.js';
@@ -20,9 +21,9 @@
 
   let { pick } = $props();
   const TABS = [['clip', 'Klip', 'crop'], ['transition', 'Transisi', 'swap'], ['animation', 'Animasi', 'motion'], ['music', 'Musik', 'music'], ['export', 'Export', 'export']];
-  let tab = $state('clip'), canvas = $state(), box = $state({ width: 0, height: 0 }), time = $state(0), playing = $state(false), joint = $state(0), failure = $state(''), pictures = $state.raw([]);
+  let canvas = $state(), box = $state({ width: 0, height: 0 }), time = $state(store.movieTime), playing = $state(false), joint = $state(0), failure = $state(''), pictures = $state.raw([]);
   // clock = waktu sebenarnya, maju tiap frame. time = salinannya untuk tampilan, cukup 12 kali per detik supaya panel tidak ikut membebani.
-  let stage, mixer, audio, frame = 0, clock = 0, last = 0, before = 0, told = 0, turn = 0, until = Infinity;
+  let life, stage, mixer, audio, frame = 0, clock = store.movieTime, last = 0, before = 0, told = 0, turn = 0, until = Infinity;
   const pace = new Pace();
   const players = new Map(), wide = new Full();
   let live = $state(), viewer = $state();
@@ -35,11 +36,12 @@
   const spot = $derived(Math.min(joint, Math.max(0, movie.clips.length - 2)));
 
   onMount(() => {
-    try { stage = new Stage(); mixer = new Mixer(); } catch (err) { failure = err.message; }
+    life = keepAlive(() => { const s = new Stage(); try { const m = new Mixer(); return { s, m, canvases: [...s.canvases, ...m.canvases], dispose() { s.dispose(); m.dispose(); } }; } catch (err) { s.dispose(); throw err; } },
+      two => { stage = two?.s; mixer = two?.m; painted = ''; backdrop = 0; failure = ''; if (two) schedule(); }, () => { failure = 'Memori perangkat penuh, jadi pratinjau berhenti. Hasil edit Anda aman. Tutup aplikasi lain, lalu tekan Coba lagi.'; });
     audio = new Audio();
     if (!store.movie.clips.length) store.addClips(store.items.filter(i => i.kind === 'video').map(i => i.id));
     schedule();
-    return () => { wide.close(); cancelAnimationFrame(frame); audio.pause(); for (const v of players.values()) drop(v); stage?.dispose(); mixer?.dispose(); };
+    return () => { wide.close(); cancelAnimationFrame(frame); audio.pause(); for (const v of players.values()) drop(v); life.stop(); };
   });
   const drop = v => { v.pause(); v.remove(); v.removeAttribute('src'); v.load(); };
 
@@ -184,9 +186,9 @@
   function stop(atEnd = false) {
     const video = playing && !atEnd && lead();
     if (video?.moving && Math.abs(video.at - clock) < .1) clock = Math.min(plan.total, video.at);   // berhenti tepat di gambar yang terlihat
-    playing = false; until = Infinity; time = clock; painted = ''; for (const v of players.values()) v.pause(); audio.pause(); cancelAnimationFrame(frame); schedule();
+    playing = false; store.movieTime = clock; until = Infinity; time = clock; painted = ''; for (const v of players.values()) v.pause(); audio.pause(); cancelAnimationFrame(frame); schedule();
   }
-  const seek = t => { stop(); time = clock = Math.min(plan.total, Math.max(0, t)); schedule(); };
+  const seek = t => { stop(); time = clock = store.movieTime = Math.min(plan.total, Math.max(0, t)); schedule(); };
   const playRange = async (a, b) => { stop(); await Promise.resolve(); clock = Math.max(0, a); start(b); };
   const playJoint = async i => { await Promise.resolve(); const s = plan.segs[i], n = plan.segs[i + 1]; if (n) playRange(n.start - .6, n.start + s.over + .6); };
 
@@ -195,8 +197,8 @@
 
   // Dua gambar kecil untuk contoh transisi dan animasi: klip terpilih dan klip sesudahnya.
   $effect(() => {
-    if (tab !== 'transition' && tab !== 'animation') return;
-    const i = tab === 'transition' ? spot : at, pair = [movie.clips[i], movie.clips[i + 1] ?? movie.clips[i - 1] ?? movie.clips[i]].map(c => items.find(x => x.id === c?.itemId)), alone = pair[0] === pair[1];
+    if (store.movieTab !== 'transition' && store.movieTab !== 'animation') return;
+    const i = store.movieTab === 'transition' ? spot : at, pair = [movie.clips[i], movie.clips[i + 1] ?? movie.clips[i - 1] ?? movie.clips[i]].map(c => items.find(x => x.id === c?.itemId)), alone = pair[0] === pair[1];
     let stale = false;
     (async () => {
       const made = await Promise.all(pair.map(async (it, n) => {
@@ -239,7 +241,7 @@
         <button type="button" aria-pressed={wide.on} title="Layar penuh (F)" aria-label={wide.on ? 'Keluar dari layar penuh' : 'Layar penuh'} onclick={() => wide.toggle(viewer)}><Icon name={wide.on ? 'unfull' : 'full'} /></button>
       </div>
       <div class="surface" bind:contentRect={null, r => { if (r) box = { width: r.width, height: r.height }; }}>
-        {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+        {#if failure}<p class="failure" role="alert">{failure} <button type="button" class="quiet" onclick={() => life.retry()}>Coba lagi</button></p>{/if}
         <div class="still live" bind:this={live} style:width="{full.width * k}px" style:height="{full.height * k}px" aria-hidden="true"></div>
         <canvas class="still" bind:this={canvas} style:width="{full.width * k}px" style:height="{full.height * k}px" aria-label="Pratinjau video"></canvas>
       </div>
@@ -252,14 +254,14 @@
         <div class="track">
           {#each plan.segs as s, i (s.clip.id)}
             {const it = $derived(items.find(x => x.id === s.clip.itemId))}
-            <button type="button" class="clip" aria-pressed={i === at} style:left={pct(s.start)} style:width={pct(s.length)} onclick={() => { store.clipId = s.clip.id; if (time < s.start || time > s.start + s.length) seek(s.start + s.over / 2 + (i ? plan.segs[i - 1].over : 0)); if (tab === 'transition') joint = i; }}>
+            <button type="button" class="clip" aria-pressed={i === at} style:left={pct(s.start)} style:width={pct(s.length)} onclick={() => { store.clipId = s.clip.id; if (time < s.start || time > s.start + s.length) seek(s.start + s.over / 2 + (i ? plan.segs[i - 1].over : 0)); if (store.movieTab === 'transition') joint = i; }}>
               {#if it}<canvas width="320" height="56" use:strip={[it, s.clip]} aria-hidden="true"></canvas><span>{it.name}, {s.length.toFixed(1)} dtk</span>{/if}
               {#each s.clip.slow as q (q.id)}{const from = $derived(s.map.result(q.a))}<i class="slowmark" style:left="{from / s.length * 100}%" style:width="{(s.map.result(q.b) - from) / s.length * 100}%"></i>{/each}
             </button>
           {/each}
           {#each plan.segs.slice(1) as s, i (s.clip.id)}
             {const tr = $derived(transitionById.get(movie.clips[i]?.trans.id))}
-            <button type="button" class={['joint', tr && 'set']} aria-pressed={tab === 'transition' && spot === i} style:left={pct(s.start + plan.segs[i].over / 2)} aria-label="Transisi {i + 1}: {tr?.name ?? 'belum ada'}" title={tr?.name ?? 'Tambah transisi'} onclick={() => { joint = i; tab = 'transition'; }}>{#if tr}<Icon name="swap" />{:else}+{/if}</button>
+            <button type="button" class={['joint', tr && 'set']} aria-pressed={store.movieTab === 'transition' && spot === i} style:left={pct(s.start + plan.segs[i].over / 2)} aria-label="Transisi {i + 1}: {tr?.name ?? 'belum ada'}" title={tr?.name ?? 'Tambah transisi'} onclick={() => { joint = i; store.movieTab = 'transition'; }}>{#if tr}<Icon name="swap" />{:else}+{/if}</button>
           {/each}
           <span class="playhead" style:left={pct(time)}></span>
         </div>
@@ -267,14 +269,14 @@
       </div>
     </section>
     <div class="toolbar" role="toolbar" aria-label="Alat video" aria-orientation="vertical">
-      {#each TABS as [id, name, icon] (id)}<button type="button" aria-pressed={tab === id} onclick={() => { tab = id; if (id === 'transition') joint = Math.min(at, Math.max(0, movie.clips.length - 2)); }}><Icon name={icon} />{name}</button>{/each}
+      {#each TABS as [id, name, icon] (id)}<button type="button" aria-pressed={store.movieTab === id} onclick={() => { store.movieTab = id; if (id === 'transition') joint = Math.min(at, Math.max(0, movie.clips.length - 2)); }}><Icon name={icon} />{name}</button>{/each}
     </div>
     <aside class="tools plain" aria-label="Pengaturan video">
-      {#key tab}<div class="panel">
-        {#if tab === 'clip'}{#key clip.id}<ClipPanel {item} {clip} {seg} {time} {seek} />{/key}
-        {:else if tab === 'transition'}{#key spot}<TransitionPanel index={spot} play={playJoint} {pictures} />{/key}
-        {:else if tab === 'animation'}<AnimationPanel {clip} {seg} {playRange} {pictures} />
-        {:else if tab === 'music'}<MusicPanel {clip} {plan} />
+      {#key store.movieTab}<div class="panel">
+        {#if store.movieTab === 'clip'}{#key clip.id}<ClipPanel {item} {clip} {seg} {time} {seek} />{/key}
+        {:else if store.movieTab === 'transition'}{#key spot}<TransitionPanel index={spot} play={playJoint} {pictures} />{/key}
+        {:else if store.movieTab === 'animation'}<AnimationPanel {clip} {seg} {playRange} {pictures} />
+        {:else if store.movieTab === 'music'}<MusicPanel {clip} {plan} />
         {:else}<MovieExport {plan} {edits} {stop} />{/if}
       </div>{/key}
     </aside>

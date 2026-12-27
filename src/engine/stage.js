@@ -43,5 +43,7 @@ export class Stage {
     place(s.out.getContext('2d', { alpha: false }), s.box, w, h, fit, back);
     return s.out;
   }
+  get canvases() { return this.#engine.canvases; }
+  get lost() { return this.#engine.lost; }
   dispose() { this.#engine.dispose(); }
 }

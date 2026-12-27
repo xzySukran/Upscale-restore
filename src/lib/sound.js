@@ -2,11 +2,10 @@
 export const songs = new Map();
 const MB = 1024 * 1024, RATE = 48000;
 
-export async function openSong(file) {
+export async function openSong(file, id = `s${Date.now()}`) {
   if (file.size > 60 * MB) throw new Error('Ukuran lagu maksimal 60 MB.');
   const buffer = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await file.arrayBuffer()).catch(() => { throw new Error('File ini bukan audio yang bisa dibaca. Coba MP3, M4A, WAV, atau OGG.'); });
   if (buffer.duration > 900) throw new Error('Lagu maksimal 15 menit.');
-  const id = `s${Date.now()}`;
   songs.set(id, { buffer, file, url: URL.createObjectURL(new Blob([file], { type: file.type.startsWith('audio/') ? file.type : 'audio/mpeg' })) });
   return { id, name: file.name.slice(0, 80), length: buffer.duration };
 }

@@ -8,7 +8,10 @@ import { applyOps, movePoint, sizeAfter } from './ops.js';
 import { LIMIT, loadSaved, storeSaved } from './saved.js';
 import { readScene } from './scene.js';
 import { friendly, runOnServer } from './server.js';
+import { attempts, Session } from './session.js';
+import { openSong, songs } from './sound.js';
 
+const session = new Session();
 const MAX_HISTORY = 60, UPLOAD_LIMIT = 100 * 1024 * 1024;
 
 class Store {
@@ -26,6 +29,10 @@ class Store {
   mine = $state.raw(loadSaved());  // efek buatan sendiri
   view = $state('upscale');
   tool = $state('effects');
+  cat = $state('suggest');         // kelompok efek yang terbuka
+  movieTab = $state('clip');
+  movieTime = $state(0);
+  restoring = $state(true);
   brush = $state({ mask: 0, size: 18, soft: 60, erase: false });
   heal = $state({ size: 6, clone: false, from: null, pick: false });
   crop = $state({ x: 0, y: 0, w: 1, h: 1, angle: 0, ratio: 0 });
@@ -46,7 +53,8 @@ class Store {
   upscale = $derived(this.upscales.find(u => u.id === this.upscaleId));
   past = $derived(this.history[this.currentId]);
 
-  say(text, kind = 'ok') { this.notice = { text, kind }; }
+  /** actions: [[tulisan tombol, fungsi]] */
+  say(text, kind = 'ok', actions = []) { this.notice = { text, kind, actions }; }
   update(id, patch) { this.items = this.items.map(i => i.id === id ? { ...i, ...patch } : i); }
 
   // ---------- Editor ----------
@@ -60,6 +68,8 @@ class Store {
         this.edits[id] = newEdit();
         this.history = { ...this.history, [id]: { list: [{ label: 'Buka file', json: JSON.stringify(newEdit()) }], at: 0 } };
         this.items = [...this.items, { id, name: file.name, ...base, base, scene: null, reading: true }];
+        session.keep(`item-${id}`, base.blob);
+        session.keep(`copy-${id}`, base.copy);
         if (!stay || this.currentId == null) this.currentId = id;
         if (!stay) this.view = 'editor';
         opened.push(id);
@@ -114,6 +124,7 @@ class Store {
     this.movie.clips = this.movie.clips.filter(c => c.itemId !== id);
     for (const [i, s] of Object.entries(this.collage.slots)) if (s?.src === `i${id}`) delete this.collage.slots[i];
     delete this.edits[id];
+    session.drop(`item-${id}`, `copy-${id}`);
     this.#worked.delete(id);
     if (item.source !== item.base.source) { item.source.close(); item.preview.close(); }
     closeMedia(item.base);
@@ -238,6 +249,7 @@ class Store {
       if (media.kind !== 'image') { closeMedia(media); throw new Error('Layer hanya menerima gambar.'); }
       const asset = `a${Date.now()}`;
       assets.set(asset, media.preview);
+      session.keep(`asset-${asset}`, media.blob);
       this.addLayer({ type: 'image', asset, name: file.name.slice(0, 40), size: .4 });
     } catch (err) { this.say(err.message, 'error'); }
   }
@@ -306,6 +318,7 @@ class Store {
         const media = await openMedia(file), id = this.#nextId++;
         this.upscales = [...this.upscales, { id, name: file.name, media, result: null }];
         this.upscaleId = id;
+        session.keep(`up-${id}`, media.blob);
       } catch (err) { this.say(`${file.name}: ${err.message}`, 'error'); } finally { this.opening--; }
     }
   }
@@ -313,6 +326,7 @@ class Store {
     const u = this.upscales.find(x => x.id === id);
     this.upscales = this.upscales.filter(x => x.id !== id);
     if (this.upscaleId === id) this.upscaleId = this.upscales.at(-1)?.id ?? null;
+    session.drop(`up-${id}`, `res-${id}`);
     closeMedia(u.media);
     if (u.result) closeMedia(u.result);
   }
@@ -324,6 +338,7 @@ class Store {
       const result = await openMedia(new File([blob], u.name));
       if (!this.upscales.some(x => x.id === u.id)) return closeMedia(result);
       if (u.result) closeMedia(u.result);
+      session.keep(`res-${u.id}`, result.blob);
       this.upscales = this.upscales.map(x => x.id === u.id ? { ...x, result, face, scale } : x);
       this.say(`Selesai: ${result.width} × ${result.height} px`);
     });
@@ -337,6 +352,84 @@ class Store {
     this.#sent.set(blob, id);
     this.currentId = id;
     if (kind === 'video') this.openInMovie(id); else this.view = 'editor';
+  }
+
+  // ---------- Simpan dan pulihkan setelah reload ----------
+  /** Foto hasil edit untuk kolase. Mengembalikan namanya. */
+  keepPicture(canvas) {
+    const src = `c${this.#nextId++}`;
+    canvas.toBlob(blob => session.keep(`coll-${src}`, blob), 'image/jpeg', .95);
+    return src;
+  }
+  keepSong(id) { session.keep(`song-${id}`, songs.get(id).file); }
+  #pack() {
+    const { view, tool, cat, movieTab, movieTime, currentId, upscaleId, clipId, history, movieLog } = this;
+    return {
+      next: this.#nextId, view, tool, cat, movieTab, movieTime, currentId, upscaleId, clipId, history, movieLog,
+      items: this.items.map(({ id, name }) => ({ id, name })), edits: $state.snapshot(this.edits), movie: $state.snapshot(this.movie), collage: $state.snapshot(this.collage),
+      upscales: this.upscales.map(({ id, name, face, scale, result }) => ({ id, name, face, scale, done: !!result })), collection: this.collection.map(({ src, name }) => ({ src, name })),
+    };
+  }
+  saveNow() { if (!this.restoring) session.save(this.#pack()); }
+
+  async restore() {
+    try {
+      const state = await session.open();
+      session.onfull = () => this.say('Penyimpanan browser penuh. Pekerjaan ini tetap berjalan, tetapi sebagian file bisa hilang kalau halaman dimuat ulang.', 'error');
+      if (!state || !(state.items.length || state.upscales.length)) return;
+      const tries = attempts.get();
+      if (tries >= 2) {
+        attempts.set(0);
+        this.say('Pekerjaan terakhir gagal dipulihkan otomatis, mungkin karena memori penuh.', 'error', [['Coba pulihkan', () => { this.restoring = true; this.#unpack(state).catch(err => { console.warn(err); this.restoring = false; }); }], ['Mulai baru', () => this.startOver(true)]]);
+        return;
+      }
+      attempts.set(tries + 1);
+      await this.#unpack(state);
+      setTimeout(() => attempts.set(0), 4000);
+    } catch (err) { console.warn('Pekerjaan tidak bisa dipulihkan', err); }
+    finally { this.restoring = false; }
+  }
+  async #unpack(s) {
+    const file = async (key, name) => { const blob = await session.file(key); if (!blob) throw new Error(`${key} tidak ada`); return new File([blob], name, { type: blob.type }); };
+    const each = async (list, open) => { const out = []; for (const x of list) try { out.push(await open(x)); } catch (err) { console.warn(err); } return out; };
+    let lost = 0;
+    const items = await each(s.items, async ({ id, name }) => {
+      let base = await openMedia(await file(`item-${id}`, name));
+      const copy = await session.file(`copy-${id}`);
+      if (copy) base = await useCopy(base, copy);
+      return { id, name, ...base, base, scene: null, reading: true };
+    });
+    const upscales = await each(s.upscales, async ({ done, ...u }) => ({ ...u, media: await openMedia(await file(`up-${u.id}`, u.name)), result: done ? await openMedia(await file(`res-${u.id}`, u.name)).catch(() => null) : null }));
+    lost = s.items.length - items.length + s.upscales.length - upscales.length;
+    const used = JSON.stringify([s.edits, s.history, s.movie, s.movieLog]), has = id => items.some(i => i.id === id);
+    await each([...new Set(used.match(/a\d{13}/g) ?? [])], async id => { assets.set(id, (await openMedia(await file(`asset-${id}`, id))).preview); });
+    await each([...new Set(used.match(/s\d{13}/g) ?? [])], async id => { await openSong(await file(`song-${id}`, s.movie.music?.id === id ? s.movie.music.name : 'lagu'), id); });
+    const collection = await each(s.collection, async ({ src, name }) => ({ src, name, picture: await createImageBitmap(await file(`coll-${src}`, name)) }));
+
+    // Data lama dilengkapi nilai bawaan, jadi versi baru tetap bisa membuka pekerjaan versi sebelumnya.
+    this.#nextId = Math.max(this.#nextId, s.next);
+    this.edits = Object.fromEntries(items.map(i => [i.id, { ...newEdit(), ...s.edits[i.id] }]));
+    this.history = Object.fromEntries(items.map(i => [i.id, s.history[i.id] ?? { list: [{ label: 'Buka file', json: JSON.stringify(newEdit()) }], at: 0 }]));
+    const movie = { ...newMovie(), ...s.movie };
+    movie.clips = movie.clips.filter(c => has(c.itemId));
+    if (movie.music && !songs.has(movie.music.id)) movie.music = null;
+    Object.assign(this, {
+      items: [...items, ...this.items], upscales: [...upscales, ...this.upscales], collection, movie, movieLog: s.movieLog, collage: { ...newCollage(), ...s.collage },
+      currentId: has(s.currentId) ? s.currentId : items[0]?.id ?? null, upscaleId: upscales.some(u => u.id === s.upscaleId) ? s.upscaleId : upscales[0]?.id ?? null,
+      clipId: movie.clips.some(c => c.id === s.clipId) ? s.clipId : movie.clips[0]?.id ?? null, tool: s.tool, cat: s.cat, movieTab: s.movieTab, movieTime: s.movieTime, view: s.view,
+    });
+    this.restoring = false;
+    for (const i of items) this.#read(i.id, false);
+    session.tidy(name => { const [kind, id] = name.split(/-(.*)/s); return { item: has(+id), copy: has(+id), up: upscales.some(u => u.id === +id), res: upscales.some(u => u.id === +id), coll: collection.some(c => c.src === id) }[kind] ?? used.includes(id); }).catch(() => {});
+    this.say(lost ? `Pekerjaan dipulihkan, tetapi ${lost} file tidak bisa dibuka lagi.` : 'Pekerjaan terakhir Anda dipulihkan', lost ? 'error' : 'ok', [['Mulai baru', () => this.startOver()]]);
+  }
+  /** Hapus semua file dan hasil edit dari browser ini. */
+  async startOver(sure = false) {
+    if (!sure && !confirm('Hapus semua file dan hasil edit dari browser ini? Ini tidak bisa dibatalkan. File asli di perangkat Anda tidak ikut terhapus.')) return;
+    this.restoring = true;   // hentikan penyimpanan
+    await session.clear().catch(() => {});
+    attempts.set(0);
+    location.reload();
   }
 }
 

@@ -78,6 +78,7 @@
           <button type="button" class="quiet" onclick={() => store.goOn(u)}>Lewati, langsung ke {next}</button>
         {/if}
         <button type="button" class="quiet" onclick={pick}>Tambah file lain</button>
+        <button type="button" class="quiet" disabled={!!store.job} onclick={() => store.startOver()}>Mulai baru, hapus semua file</button>
         <p class="note">File dikirim ke server AI dan dihapus otomatis sekitar 1 jam kemudian.</p>
       </div>
     </aside>

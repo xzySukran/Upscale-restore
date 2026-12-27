@@ -64,5 +64,7 @@ export class Mixer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return this.canvas;
   }
+  get canvases() { return [this.canvas]; }
+  get lost() { return this.#gl.isContextLost(); }
   dispose() { this.#gl.getExtension('WEBGL_lose_context')?.loseContext(); }
 }

@@ -34,6 +34,8 @@ nav button[aria-current] { font-weight: 650; box-shadow: inset 0 -4px 0 var(--pe
 .tray .close { width: 34px; padding: 0; font-size: 18px; }
 .add { flex: none; height: 34px; padding: 0 12px; border: 1.5px solid var(--ink); font-weight: 600; }
 
+.fresh { flex: none; height: 34px; padding: 0 12px; } .fresh:hover { background: var(--paper-2); } header:not(:has(.tray)) .fresh { margin-left: auto; }
+
 .editor { display: grid; min-height: 0; grid-template: minmax(0, 1fr) / 68px minmax(0, 1fr) 336px; }
 .editor .viewer { order: 1; } .editor .toolbar { order: 0; } .editor .tools { order: 2; }
 .upscale { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr) 336px; }
@@ -270,8 +272,8 @@ progress { width: 140px; accent-color: var(--edge); }
   .toolbar { flex-direction: row; overflow-x: auto; } .toolbar button { flex: 0 0 62px; }
   .toolbar button[aria-pressed='true'] { box-shadow: inset 0 4px 0 var(--pencil); }
   .surface { margin: 8px; } .viewbar { padding: 6px 8px 0; } .viewer .meta, .histogram, .history { display: none; }
-  .zoomer { margin-left: auto; } .zoomer button:last-child { display: none; } .viewbar button { padding: 0 8px; } .zoomer button:nth-child(2) { min-width: 46px; }
-  .add { padding: 0 9px; }
+  .zoomer { margin-left: auto; } .zoomer button:last-child { display: none; } .viewbar button { padding: 0 8px; } .zoomer button:nth-child(2) { display: none; }
+  .add { padding: 0 9px; } .fresh { display: none; }
   .upscale { grid-template: minmax(0, 46fr) minmax(0, 54fr) / minmax(0, 1fr); }
   .film { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .movie .viewer { grid-template-rows: auto minmax(0, 1fr) auto; } .timeline { grid-template-columns: minmax(0, 1fr); padding: 0 8px 8px; } .addclip { grid-column: 1; grid-row: auto; height: 36px; margin-top: 6px; } .track { height: 50px; } .joint { top: 10px; }

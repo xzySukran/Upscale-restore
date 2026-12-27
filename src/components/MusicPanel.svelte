@@ -17,6 +17,7 @@
     const song = await openSong(file);
     job.label = 'AI mencari beat';
     const found = await findBeats(songs.get(song.id).buffer);
+    store.keepSong(song.id);
     movie.music = { ...song, start: 0, volume: 80, ...found };
     store.say(found.beats.length ? `Lagu terpasang, ${found.bpm} BPM` : 'Lagu terpasang, tetapi beat-nya tidak terbaca');
   }

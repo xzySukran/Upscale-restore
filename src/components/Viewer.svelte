@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick, untrack } from 'svelte';
   import { drawStroke, paintMasks } from '../engine/brush.js';
+  import { keepAlive, strain } from '../engine/alive.js';
   import { Engine, uniformsFor } from '../engine/engine.js';
   import { layerBox } from '../engine/layers.js';
   import { compose } from '../engine/overlay.js';
@@ -11,11 +12,12 @@
   import { colorShare, sampleColor } from '../lib/color.js';
   import { objectAt } from '../lib/objects.js';
   import { findPatch, insideRotated } from '../lib/ops.js';
-  import { Pace, shrinker } from '../lib/pace.js';
+  import { isPhone, Pace, shrinker } from '../lib/pace.js';
   import { store } from '../lib/store.svelte.js';
   import Icon from './Icon.svelte';
 
-  const MAX_PIXELS = 12e6;
+  const MAX_PIXELS = isPhone ? 4e6 : 12e6;
+  let calm = $state(strain.level), life, revived = false;
   let viewer = $state(), canvas = $state(), scroller = $state(), box = $state({ width: 0, height: 0 });
   let split = $state(50), compare = $state(false), playing = $state(false), zoom = $state(1);
   let engine = $state.raw(null), failure = $state(''), frame = 0, ready = 0;
@@ -35,7 +37,7 @@
   let sharp = $state(pace.scale);   // ketajaman pratinjau selama video diputar
   /** Piksel kanvas = piksel layar, jadi pratinjau tidak pernah diregangkan browser. */
   const paper = $derived.by(() => {
-    const dpr = Math.min(3, devicePixelRatio || 1), k = Math.min(1, Math.sqrt((item?.kind === 'video' ? 2.2e6 : MAX_PIXELS) / (view.width * view.height * dpr * dpr))) * (playing ? sharp : 1);
+    const dpr = Math.min(3, devicePixelRatio || 1), k = Math.min(1, Math.sqrt((item?.kind === 'video' ? 2.2e6 : MAX_PIXELS) / 2 ** calm / (view.width * view.height * dpr * dpr))) * (playing ? sharp : 1);
     return { width: Math.round(view.width * dpr * k), height: Math.round(view.height * dpr * k) };
   });
   const percent = $derived(Math.round(view.width / shape.width * (devicePixelRatio || 1) * 100));
@@ -46,10 +48,8 @@
   const cursorSize = $derived((tool === 'brush' ? brush.size / 100 : heal.size / 100) * Math.min(view.width, view.height));
 
   onMount(() => {
-    try { engine = new Engine(); } catch (err) { failure = err.message; }
-    const lost = e => { e.preventDefault(); failure = 'Kartu grafis terputus. Muat ulang halaman untuk melanjutkan.'; };
-    engine?.canvas.addEventListener('webglcontextlost', lost);
-    return () => { wide.close(); cancelAnimationFrame(frame); engine?.canvas.removeEventListener('webglcontextlost', lost); engine?.dispose(); };
+    life = keepAlive(() => new Engine(), e => { shownItem = null; if (!e) revived = item?.kind === 'video' && item.source.paused; calm = strain.level; failure = ''; engine = e; }, () => { failure = 'Memori perangkat penuh, jadi pratinjau berhenti. Hasil edit Anda aman. Tutup aplikasi lain, lalu tekan Coba lagi.'; });
+    return () => { wide.close(); cancelAnimationFrame(frame); life.stop(); };
   });
 
   function paint() {
@@ -92,9 +92,9 @@
       if (untrack(() => shownItem !== preview)) { engine.setSource(preview, width, height); shownItem = preview; ready = 1; schedule(); }
       const timer = setTimeout(async () => {
         const from = w > preview.width ? source : preview;
-        if (w >= from.width) { engine.setSource(from, width, height); schedule(); return; }
+        if (w >= from.width) { engine?.setSource(from, width, height); schedule(); return; }
         const sharp = await createImageBitmap(from, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' }).catch(() => null);
-        if (sharp && !stale) { engine.setSource(sharp, width, height); schedule(); }
+        if (sharp && !stale) { engine?.setSource(sharp, width, height); schedule(); }
         sharp?.close();
       }, 60);
       return () => { stale = true; clearTimeout(timer); };
@@ -106,7 +106,7 @@
     canvas.before(source);
     const load = () => {
       const { width: w, height: h } = untrack(() => framed ? photoSize(item, $state.snapshot(edit), paper.width, paper.height, 4096) : paper);
-      engine.setSource(shrink(source, Math.max(w, h)), width, height);
+      engine?.setSource(shrink(source, Math.max(w, h)), width, height);
     };
     const next = (now, meta) => {
       if (!alive) return;
@@ -123,8 +123,9 @@
     refresh = () => { if (alive && source.readyState >= 2) { load(); schedule(); } };
     const sync = () => { playing = !source.paused; pace.rest(); shown = 0; if (source.paused) tick().then(refresh); };
     source.addEventListener('play', sync); source.addEventListener('pause', sync);
-    source.play().catch(() => {});
-    return () => { alive = false; refresh = null; source.cancelVideoFrameCallback(handle); source.pause(); source.remove(); source.removeEventListener('play', sync); source.removeEventListener('pause', sync); };
+    if (!revived) source.play().catch(() => {});
+    revived = false;
+    return () => { alive = false; playing = false; refresh = null; source.cancelVideoFrameCallback(handle); source.pause(); source.remove(); source.removeEventListener('play', sync); source.removeEventListener('pause', sync); };
   });
   let shownItem = null, refresh = null;
   $effect(() => { void paper; if (item?.kind === 'video' && !playing) untrack(() => refresh?.()); });
@@ -195,8 +196,8 @@
       move(p) { action.stroke.points.push(p); this.draw(action.stroke.points.length - 1); },
       draw(from) {
         const { now, stroke } = action;
-        if (now.some(m => m.invert)) { const all = now.map((m, i) => i === brush.mask ? { ...m, strokes: [...m.strokes, stroke] } : m); engine.setBrush(paintMasks(all, item.width, item.height)); }
-        else { drawStroke(live.getContext('2d'), brush.mask, stroke, from); engine.setBrush(live); }
+        if (now.some(m => m.invert)) { const all = now.map((m, i) => i === brush.mask ? { ...m, strokes: [...m.strokes, stroke] } : m); engine?.setBrush(paintMasks(all, item.width, item.height)); }
+        else { drawStroke(live.getContext('2d'), brush.mask, stroke, from); engine?.setBrush(live); }
         schedule();
       },
       up() { edit.masks[brush.mask].strokes.push({ ...action.stroke, points: action.stroke.points.map(p => p.map(v => Math.round(v * 1e4) / 1e4)) }); live = null; },
@@ -327,7 +328,7 @@
     <button type="button" class="editing" aria-label="Reset semua edit" onclick={() => store.reset()}>Reset</button>
   </div>
   <div class="surface" bind:contentRect={null, r => { if (r) box = { width: r.width, height: r.height }; }}>
-    {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+    {#if failure}<p class="failure" role="alert">{failure} <button type="button" class="quiet" onclick={() => life.retry()}>Coba lagi</button></p>{/if}
     <div class="scroller" bind:this={scroller} onwheel={wheel}>
       <div class={['picture', tool, (space || action?.pan) && 'pan', drawing && 'nocursor', direct && 'direct']} style:width="{view.width}px" style:height="{view.height}px">
         <canvas bind:this={canvas} style:transform={tool === 'crop' && crop.angle ? `rotate(${crop.angle}deg)` : null} aria-label="Hasil edit {item.name}"

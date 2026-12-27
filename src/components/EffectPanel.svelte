@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { CATEGORIES, EFFECTS, effectById } from '../data/effects.js';
+  import { keepAlive } from '../engine/alive.js';
   import { Engine, uniformsFor } from '../engine/engine.js';
   import { compose, STAMP_FORMATS } from '../engine/overlay.js';
   import { prepare } from '../engine/prepare.js';
@@ -12,16 +13,16 @@
 
   const COLORS = [['#ff7b00', 'Oranye'], ['#ff3a3a', 'Merah'], ['#f5e642', 'Kuning'], ['#ffffff', 'Putih'], ['#a0ff64', 'Hijau']];
   const POSITIONS = [['bl', 'Kiri bawah'], ['br', 'Kanan bawah'], ['tr', 'Kanan atas']];
-  let cat = $state('suggest'), engine = $state.raw(null), sheet = $state();
+  let engine = $state.raw(null), sheet = $state();
   const { item, edit } = $derived(store), scene = $derived(item.scene), fx = $derived(effectById.get(edit.effect));
   const W = 270, H = $derived(item.height > item.width * 1.1 ? 338 : 180);
-  const shown = $derived(cat === 'suggest'
+  const shown = $derived(store.cat === 'suggest'
     ? [{ ...effectById.get('normal'), reason: 'Foto asli' }, ...(scene?.suggestions ?? []).map(s => ({ ...effectById.get(s.id), reason: s.reason }))]
-    : cat === 'mine' ? store.mine : EFFECTS.filter(f => f.cat === cat));
+    : store.cat === 'mine' ? store.mine : EFFECTS.filter(f => f.cat === store.cat));
   const seen = $derived(scene && [['sky', 'langit'], ['leaf', 'daun'], ['water', 'air'], ['person', 'orang'], ['building', 'bangunan']]
     .filter(([k]) => scene.share[k] > .02).map(([k, name]) => `${name} ${Math.round(scene.share[k] * 100)}%`).join(', '));
 
-  onMount(() => { try { engine = new Engine(); } catch { /* Viewer sudah memberi tahu */ } return () => engine?.dispose(); });
+  onMount(() => { const life = keepAlive(() => new Engine(), e => { engine = e; }); return () => life.stop(); });
 
   // Gambar contoh satu per satu di sela waktu luang supaya halaman tetap lancar.
   $effect(() => {
@@ -34,7 +35,7 @@
     const full = new OffscreenCanvas(size.width, size.height), ctx = full.getContext('2d');
     const step = () => {
       const end = performance.now() + 12;
-      while (i < list.length && performance.now() < end) {
+      while (engine && i < list.length && performance.now() < end) {
         const { id, amount, saved } = list[i++], sample = { ...newEdit(), ...saved ? structuredClone(saved) : { effect: id, amount } };
         for (const c of sample.color.list) c.found = colorShare(preview, c.hex, c.range / 360) > .004;
         prepare(engine, item, sample);
@@ -79,9 +80,9 @@
 
 <div class="sheet" bind:this={sheet}>
   <div class="cats" role="group" aria-label="Kelompok efek">
-    {#each CATEGORIES as [id, name] (id)}<button type="button" aria-pressed={cat === id} onclick={() => cat = id}>{name}</button>{/each}
+    {#each CATEGORIES as [id, name] (id)}<button type="button" aria-pressed={store.cat === id} onclick={() => store.cat = id}>{name}</button>{/each}
   </div>
-  {#if cat === 'suggest'}
+  {#if store.cat === 'suggest'}
     <p class="reading">{item.reading ? 'AI sedang membaca foto…' : scene ? `AI membaca: ${scene.condition}${seen ? `, ${seen}` : ''}.` : 'AI tidak bisa membaca file ini.'}</p>
   {/if}
   <div class="film">
@@ -97,13 +98,13 @@
       </div>
     {/each}
   </div>
-  {#if cat === 'mine' && !store.mine.length}<p class="reading">Belum ada. Atur foto sesuka Anda, lalu simpan di bawah ini.</p>{/if}
+  {#if store.cat === 'mine' && !store.mine.length}<p class="reading">Belum ada. Atur foto sesuka Anda, lalu simpan di bawah ini.</p>{/if}
 </div>
 
 <details>
   <summary>Simpan edit ini sebagai efek saya</summary>
   <p class="note">Yang disimpan: efek, pengaturan, kurva, color grading, dan warna.</p>
-  <form class="savefx" onsubmit={e => { e.preventDefault(); if (store.saveEffect(new FormData(e.currentTarget).get('name'))) { e.currentTarget.reset(); cat = 'mine'; } }}>
+  <form class="savefx" onsubmit={e => { e.preventDefault(); if (store.saveEffect(new FormData(e.currentTarget).get('name'))) { e.currentTarget.reset(); store.cat = 'mine'; } }}>
     <input type="text" name="name" maxlength="40" required placeholder="Nama efek" aria-label="Nama efek">
     <button type="submit" class="quiet">Simpan</button>
   </form>

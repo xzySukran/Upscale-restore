@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { keepAlive } from '../engine/alive.js';
   import { Mixer } from '../engine/mix.js';
   import { frameState, layout } from '../lib/movie.js';
 
@@ -7,11 +8,11 @@
   let { list, selected, pick, pictures, movieOf, moment, clear } = $props();
   const W = 184, H = 116;
   let grid = $state(), mixer = $state.raw(null), hot = $state(null);
-  onMount(() => { try { mixer = new Mixer(); } catch { /* pemutar sudah memberi tahu */ } return () => mixer?.dispose(); });
+  onMount(() => { const life = keepAlive(() => new Mixer(), m => { mixer = m; }); return () => life.stop(); });
 
   function draw(id, t) {
     const target = grid?.querySelector(`canvas[data-id="${id}"]`), [a, b] = pictures;
-    if (!target || !a) return;
+    if (!target || !a || !mixer) return;
     const movie = movieOf(id), st = frameState(movie, layout(movie), t);
     target.getContext('2d').drawImage(mixer.render(st.segA.clip.id === 1 ? a : b, st.segB ? b : null, st, W, H), 0, 0);
   }

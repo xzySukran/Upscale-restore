@@ -212,5 +212,9 @@ export class Engine {
     return this.canvas;
   }
 
+  get canvases() { return [this.canvas]; }
+  get lost() { return this.#gl.isContextLost(); }
+  /** Lepaskan gambar besar dari memori, mesinnya tetap siap dipakai. */
+  rest() { this.setSource(new ImageData(1, 1), 1, 1); this.setBrush(null); this.setMask(null); Object.assign(this.canvas, { width: 1, height: 1 }); }
   dispose() { this.#gl.getExtension('WEBGL_lose_context')?.loseContext(); }
 }

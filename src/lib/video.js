@@ -45,6 +45,7 @@ export async function exportVideo(item, edit, { longSide, compress, signal, onPr
           const frame = sample.toCanvasImageSource();
           engine.setSource(frame, item.width, item.height);
           present(ctx, item, edit, (to, w, h) => compose(to, engine.render(uniforms, { width: w, height: h, seed: Math.floor(sample.timestamp * 24) % 240 }), edit));
+          if (engine.lost) throw new Error('Memori kartu grafis habis saat membuat video. Tutup aplikasi lain, lalu coba lagi atau pilih ukuran lebih kecil.');
           return canvas;
         },
       },

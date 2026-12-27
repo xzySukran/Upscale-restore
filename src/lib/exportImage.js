@@ -2,6 +2,7 @@ import { Engine, uniformsFor } from '../engine/engine.js';
 import { compose } from '../engine/overlay.js';
 import { outSize, photoSize, present } from '../engine/polaroid.js';
 import { prepare } from '../engine/prepare.js';
+import { isIPhone } from './proxy.js';
 
 // JPG paling depan karena bisa dibuka semua HP, komputer, dan aplikasi.
 export const IMAGE_FORMATS = {
@@ -12,19 +13,36 @@ export const IMAGE_FORMATS = {
 const SAME_TO_THE_EYE = 41;   // dB PSNR terhadap gambar tanpa kompresi
 const UNCOMPRESSED = .98;
 
+/** iPhone hanya sanggup kanvas 16,7 megapiksel. Lebih dari itu hasilnya kosong. */
+export const MAX_AREA = isIPhone ? 4096 * 4096 : Infinity;
+/** Satu mesin dipakai bergantian. Membuat mesin baru tiap kali membuat iPhone kehabisan kartu grafis. */
+let shared = null, idle = 0;
+function borrow() {
+  clearTimeout(idle);
+  if (!shared || shared.lost) shared = new Engine();
+  return shared;
+}
+function giveBack() {
+  if (shared.lost) { shared = null; return; }
+  shared.rest();
+  idle = setTimeout(() => { shared?.dispose(); shared = null; }, 20_000);
+}
+
 /** Render dengan mesin yang sama seperti preview. longSide boleh lebih besar dari fotonya; kosong = ukuran asli. */
-export function renderImage(item, edit, longSide) {
-  const engine = new Engine();
+export function renderImage(item, edit, longSide, again = true) {
+  const engine = borrow();
   try {
-    const full = outSize(item, edit), k = Math.min(longSide ?? Infinity, engine.maxSize, longSide ? Infinity : Math.max(full.width, full.height)) / Math.max(full.width, full.height);
+    const full = outSize(item, edit), k = Math.min(longSide ?? Infinity, engine.maxSize, longSide ? Infinity : Math.max(full.width, full.height), Math.max(full.width, full.height) * Math.sqrt(MAX_AREA / (full.width * full.height))) / Math.max(full.width, full.height);
     const width = Math.round(full.width * k), height = Math.round(full.height * k), photo = photoSize(item, edit, width, height, engine.maxSize);
     const enough = Math.max(item.preview.width, item.preview.height) >= Math.max(photo.width, photo.height);
     engine.setSource(enough ? item.preview : item.source, item.width, item.height);
     prepare(engine, item, edit);
     const canvas = Object.assign(document.createElement('canvas'), { width, height });
     present(canvas.getContext('2d'), item, edit, (ctx, w, h) => compose(ctx, engine.render(uniformsFor(edit, item.scene), { width: w, height: h }), edit));
-    return canvas;
-  } finally { engine.dispose(); }
+    if (!engine.lost) return canvas;
+  } finally { giveBack(); }
+  if (!again) throw new Error('Memori kartu grafis habis. Tutup beberapa file atau aplikasi lain, lalu coba lagi.');
+  return renderImage(item, edit, longSide, false);
 }
 
 const encode = (canvas, type, quality) => new Promise((resolve, reject) =>
