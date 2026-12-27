@@ -11,7 +11,7 @@ Banyak aplikasi editor mengunci efek, kualitas HD, atau hasil tanpa tanda air di
 - **Upscale** foto HD dan 4K, dengan pilihan menghaluskan wajah.
 - **314 efek** dalam 11 kelompok, termasuk Hangat dan Dingin. Warna tiap efek bisa diubah.
 - **40 polaroid** yang terpisah dari efek. Fotonya bisa digeser di dalam bingkai.
-- **Video**: pangkas, slow motion otomatis, musik dengan pembaca beat, 257 transisi, 96 animasi.
+- **Video**: pangkas, slow motion otomatis, musik dari file atau diambil dari video, pembaca beat, 257 transisi, 96 animasi.
 - **83 susunan kolase**, 12 di antaranya menyambung untuk Instagram dan TikTok.
 - **Export** dengan ukuran asli Instagram, TikTok, dan WhatsApp supaya hasilnya tetap tajam.
 
@@ -48,7 +48,7 @@ Banyak aplikasi editor mengunci efek, kualitas HD, atau hasil tanpa tanda air di
 ## Tombol pintas
 
 E Efek, A Atur, C Potong, B Kuas, J Noda, W Warna, M Matahari, O Objek, T Layer, P Polaroid, X Export.
-Ctrl+Z urungkan, Ctrl+Shift+Z ulangi, `[` dan `]` ukuran kuas, `+` `-` `0` zoom, tahan spasi untuk menggeser, tahan `\` untuk melihat aslinya. Di halaman Video, spasi untuk putar dan jeda.
+Ctrl+Z urungkan, Ctrl+Shift+Z ulangi, `[` dan `]` ukuran kuas, `+` `-` `0` zoom, tahan spasi untuk menggeser, tahan `\` untuk melihat aslinya. F layar penuh. Di halaman Video, spasi untuk putar dan jeda.
 
 ## Pihak ketiga
 

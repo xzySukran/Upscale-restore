@@ -26,6 +26,14 @@ export const newEdit = () => ({
 export const newColor = hex => ({ hex, range: 46, x: 0, y: 0, strength: 0, tint: 45, found: true });
 export const newMask = n => ({ name: `Kuas ${n}`, on: true, invert: false, strokes: [], brightness: 30, contrast: 0, saturation: 0, temperature: 0, clarity: 0, blur: 0 });
 
+/** Belum ada yang mengubah gambarnya, jadi videonya boleh diputar langsung oleh browser tanpa mesin efek. */
+export function untouched(e) {
+  const flat = o => Object.values(o).every(v => !v), line = JSON.stringify(LINE());
+  return e.effect === 'normal' && !e.blur && !e.sun.on && !e.shadow.on && !e.polaroid.style && !e.ops.length && !e.color.others && flat(e.adjust)
+    && !e.layers.some(l => l.on) && !e.masks.some(m => m.on && m.strokes.length) && !e.color.list.some(c => c.x || c.y || c.strength)
+    && Object.values(e.grade).every(g => !g.sat) && Object.values(e.curve).every(c => JSON.stringify(c) === line) && !Object.values(e.tweak ?? {}).some(v => v && typeof v === 'object' ? !flat(v) : v);
+}
+
 export const LABELS = {
   effect: 'Efek', amount: 'Intensitas efek', tweak: 'Warna efek', adapt: 'Sesuaikan efek', object: 'Pilih objek', blur: 'Kabur latar', adjust: 'Atur', curve: 'Kurva', grade: 'Color grading',
   color: 'Warna', sun: 'Matahari', shadow: 'Bayangan', masks: 'Kuas', layers: 'Layer', polaroid: 'Polaroid', ops: 'Potong atau hapus noda', stamp: 'Cap tanggal', digicam: 'Digicam',

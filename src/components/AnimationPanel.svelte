@@ -21,5 +21,5 @@
 {:else}<p class="note">Tiap klip bisa punya satu animasi masuk, satu keluar, dan satu yang berulang.</p>{/if}
 <div class="sheet">
   <div class="cats" role="group" aria-label="Kelompok animasi">{#each ANIMATION_GROUPS as [id, name] (id)}<button type="button" aria-pressed={group === id} onclick={() => group = id}>{name}{(id === 'loop' ? clip.loop : clip[id].id) ? ', terpasang' : ''}</button>{/each}</div>
-  <FxGrid list={ANIMATIONS.filter(a => a.group === group)} selected={chosen} {pick} {pictures} {movieOf} {moment} />
+  <FxGrid list={ANIMATIONS.filter(a => a.group === group)} selected={chosen} {pick} {pictures} {movieOf} {moment} {clear} />
 </div>

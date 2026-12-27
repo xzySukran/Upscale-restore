@@ -5,6 +5,8 @@
   import { Stage } from '../engine/stage.js';
   import { beatsOf, frameState, layout, movieSize, speedAt } from '../lib/movie.js';
   import { songs } from '../lib/sound.js';
+  import { untouched } from '../lib/edit.js';
+  import { Full, isFullKey } from '../lib/full.svelte.js';
   import { newVideo } from '../lib/media.js';
   import { isPhone, Pace } from '../lib/pace.js';
   import { store } from '../lib/store.svelte.js';
@@ -20,15 +22,16 @@
   const TABS = [['clip', 'Klip', 'crop'], ['transition', 'Transisi', 'swap'], ['animation', 'Animasi', 'motion'], ['music', 'Musik', 'music'], ['export', 'Export', 'export']];
   let tab = $state('clip'), canvas = $state(), box = $state({ width: 0, height: 0 }), time = $state(0), playing = $state(false), joint = $state(0), failure = $state(''), pictures = $state.raw([]);
   // clock = waktu sebenarnya, maju tiap frame. time = salinannya untuk tampilan, cukup 12 kali per detik supaya panel tidak ikut membebani.
-  let stage, mixer, audio, frame = 0, clock = 0, last = 0, before = 0, told = 0, until = Infinity;
+  let stage, mixer, audio, frame = 0, clock = 0, last = 0, before = 0, told = 0, held = 0, until = Infinity;
   const pace = new Pace();
-  const players = new Map();
+  const players = new Map(), wide = new Full();
+  let live = $state(), viewer = $state();
 
   const { movie, items } = $derived(store), clips = $derived($state.snapshot(movie)), plan = $derived(layout(clips));
   const edits = $derived(Object.fromEntries([...new Set(movie.clips.map(c => c.itemId))].map(id => [id, $state.snapshot(store.edits[id])])));
   const at = $derived(Math.max(0, movie.clips.findIndex(c => c.id === store.clipId))), clip = $derived(movie.clips[at]), seg = $derived(plan.segs[at]), item = $derived(items.find(i => i.id === clip?.itemId));
   const full = $derived(movieSize(clips, items, edits)), k = $derived(Math.min(box.width / full.width, box.height / full.height) || .1);
-  const size = $derived.by(() => { const d = Math.min(2, devicePixelRatio || 1), q = Math.min(1, 1280 / (Math.max(full.width, full.height) * k * d)); return { width: Math.max(2, Math.round(full.width * k * d * q)), height: Math.max(2, Math.round(full.height * k * d * q)) }; });
+  const size = $derived.by(() => { const d = Math.min(2, devicePixelRatio || 1), q = Math.min(1, (wide.on ? 1920 : 1280) / (Math.max(full.width, full.height) * k * d)); return { width: Math.max(2, Math.round(full.width * k * d * q)), height: Math.max(2, Math.round(full.height * k * d * q)) }; });
   const spot = $derived(Math.min(joint, Math.max(0, movie.clips.length - 2)));
 
   onMount(() => {
@@ -36,9 +39,9 @@
     audio = new Audio();
     if (!store.movie.clips.length) store.addClips(store.items.filter(i => i.kind === 'video').map(i => i.id));
     schedule();
-    return () => { cancelAnimationFrame(frame); audio.pause(); for (const v of players.values()) drop(v); stage?.dispose(); mixer?.dispose(); };
+    return () => { wide.close(); cancelAnimationFrame(frame); audio.pause(); for (const v of players.values()) drop(v); stage?.dispose(); mixer?.dispose(); };
   });
-  const drop = v => { v.pause(); v.removeAttribute('src'); v.load(); };
+  const drop = v => { v.pause(); v.remove(); v.removeAttribute('src'); v.load(); };
 
   function player(s) {
     let v = players.get(s.clip.id);
@@ -51,14 +54,15 @@
       players.set(s.clip.id, v);
       v.requestVideoFrameCallback?.(count);
     }
+    if (live && v.parentNode !== live) live.append(v);
     return v;
   }
   /** iPhone menolak memutar suara di luar sentuhan. Kalau ditolak, gambarnya tetap jalan tanpa suara. */
   const run = v => v.play().catch(err => { if (err.name === 'NotAllowedError' && !v.muted) { v.dataset.silent = 1; v.muted = true; v.play().catch(() => {}); } });
   /** Samakan elemen video dengan garis waktu. */
-  function sync(s, local, live, gain) {
+  function sync(s, local, moving, gain) {
     const v = player(s), want = Math.min(s.map.source(Math.max(0, local)), Math.max(0, (v.duration || 1e9) - .02)), loud = Math.min(1, Math.max(0, s.clip.volume / 100 * gain));
-    if (!live) {
+    if (!moving) {
       if (!v.paused) v.pause();
       if (Math.abs(v.currentTime - want) > .012 && !v.seeking) v.currentTime = want;
       return v;
@@ -67,54 +71,74 @@
     const muted = !loud || !!v.dataset.silent;
     if (v.muted !== muted) v.muted = muted;
     // Melompat (seek) membuat gambar tersendat. Selisih kecil dikejar dengan sedikit mengubah kecepatan; lompat hanya bila sudah jauh.
-    const off = want - v.currentTime, pull = Math.abs(off) > .04 ? Math.max(-.12, Math.min(.12, off * .8)) : 0, rate = Math.min(4, Math.max(.0625, speedAt(s.clip, want) * (1 + pull)));
+    // Yang dikejar hanya lagu atau pasangan transisinya. Video yang tampil sendirian berjalan apa adanya.
+    const off = want - v.currentTime, pull = Math.abs(off) > .08 && (clips.music || !lead()) ? Math.max(-.08, Math.min(.08, off * .5)) : 0, rate = Math.min(4, Math.max(.0625, speedAt(s.clip, want) * (1 + pull)));
     if (Math.abs(v.playbackRate - rate) > .025) v.playbackRate = rate;
     if (Math.abs(off) > .7 && !v.seeking && performance.now() - (v.jumped ?? -1e4) > 1500) { v.jumped = performance.now(); v.currentTime = want; }
-    if (v.paused) run(v);
+    if (v.paused && !v.ended) run(v);
     return v;
   }
-  /** Klip yang sedang tampil tanpa transisi, dan videonya siap. */
+  /** Satu video tampil sendirian (bukan foto, bukan di tengah transisi): dialah yang menentukan waktu. */
   function lead() {
-    const i = plan.segs.findLastIndex(s => s.start <= clock + 1e-6), s = plan.segs[i], v = players.get(s?.clip.id);
-    if (!s || !v || v.paused || v.seeking || v.readyState < 3 || i && clock < s.start + plan.segs[i - 1].over) return null;
-    return s.start + s.map.result(v.currentTime);
+    const i = plan.segs.findLastIndex(s => s.start <= clock + 1e-6), s = plan.segs[i];
+    if (!s || i && clock < s.start + plan.segs[i - 1].over || items.find(x => x.id === s.clip.itemId)?.kind !== 'video') return null;
+    const v = players.get(s.clip.id);
+    return v && !v.ended ? { at: s.start + s.map.result(v.currentTime), ready: !v.paused && !v.seeking && v.readyState >= 3 } : null;
   }
-  let painted = '';
+  const near1 = (a, b) => Math.max(a, b) / Math.min(a, b) < 1.012;
+  let painted = '', backdrop = 0;
+  /** Tampilkan elemen video ini di atas kanvas, atau kembali ke kanvas (null). */
+  function show(video) { for (const v of players.values()) v.classList.toggle('on', v === video); }
+
   function paint() {
     if (!stage || !mixer || !canvas || !plan.segs.length) return;
-    const st = frameState(clips, plan, clock), q = playing ? pace.scale : 1, view = { width: Math.max(2, Math.round(size.width * q)), height: Math.max(2, Math.round(size.height * q)), fit: clips.fit, back: clips.back, seed: st.seed }, busy = new Set(), near = plan.segs[plan.segs.indexOf(st.segB ?? st.segA) + 1];
+    const st = frameState(clips, plan, clock), busy = new Set(), near = plan.segs[plan.segs.indexOf(st.segB ?? st.segA) + 1], of = s => items.find(i => i.id === s.clip.itemId), first = of(st.segA);
     const plain = !st.segB && !(clips.pulse && clips.music) && !['in', 'out'].some(k => st.segA.clip[k].id) && !st.segA.clip.loop;
+    // Klip tanpa editan diputar langsung oleh browser, sama lancarnya dengan memutar file aslinya.
+    const direct = plain && first?.kind === 'video' && untouched(edits[first.id]), exact = direct && near1(first.width / first.height, full.width / full.height);
+    const q = playing ? direct ? .3 : pace.scale : 1, view = { width: Math.max(2, Math.round(size.width * q)), height: Math.max(2, Math.round(size.height * q)), fit: clips.fit, back: clips.back, seed: st.seed };
     const draw = (s, local, slot, gain) => {
-      const it = items.find(i => i.id === s.clip.itemId);
+      const it = of(s);
       if (!it) return null;
       if (it.kind === 'image') return stage.draw(slot, it, edits[it.id], null, view);
       const v = sync(s, local, playing, gain);
       busy.add(s.clip.id);
       if (v.readyState < 2) return null;
-      // Frame yang sama tidak perlu diolah dua kali.
-      if (playing && plain) { const key = `${s.clip.id}|${v.shown ?? 0}|${Math.floor(v.currentTime * 5)}|${view.width}`; if (key === painted) return null; painted = key; }
+      if (playing && direct) {
+        v.classList.toggle('fill', exact || clips.fit === 'cover');
+        show(v);
+        // Kanvas di bawahnya hanya perlu mengisi latar di kiri-kanan atau atas-bawah video.
+        if (exact || clips.fit === 'cover' || performance.now() - backdrop < 900) return null;
+        backdrop = performance.now();
+      } else if (playing && plain) {   // frame yang sama tidak perlu diolah dua kali
+        const key = `${s.clip.id}|${v.shown ?? 0}|${Math.floor(v.currentTime * 5)}|${view.width}`;
+        if (key === painted) return null;
+        painted = key;
+      }
       return stage.draw(slot, it, edits[it.id], v, view);
     };
     const a = draw(st.segA, st.timeA, 0, st.segB ? 1 - st.p : 1), b = st.segB && draw(st.segB, st.timeB, 1, st.segB ? st.p ?? 1 : 1);
     // Klip berikutnya disiapkan lebih dulu supaya sambungannya tidak tersendat.
-    if (near && items.find(i => i.id === near.clip.itemId)?.kind === 'video' && near.start - clock < 1.5) { const v = player(near); busy.add(near.clip.id); if (v.paused && Math.abs(v.currentTime - near.clip.a) > .05 && !v.seeking) v.currentTime = near.clip.a; }
+    if (near && of(near)?.kind === 'video' && near.start - clock < 1.5) { const v = player(near); busy.add(near.clip.id); if (v.paused && Math.abs(v.currentTime - near.clip.a) > .05 && !v.seeking) v.currentTime = near.clip.a; }
     for (const [id, v] of players) if (!busy.has(id)) { if (!v.paused) v.pause(); if (!plan.segs.some(s => s.clip.id === id) || players.size > (isPhone ? 3 : 6)) { drop(v); players.delete(id); } }
     if (!a) return;
     if (canvas.width !== view.width || canvas.height !== view.height) Object.assign(canvas, { width: view.width, height: view.height });
     canvas.getContext('2d', { alpha: false }).drawImage(plain ? a : mixer.render(a, b, b ? st : { ...st, b: null }, view.width, view.height), 0, 0);
+    if (!(playing && direct)) show(null);
   }
   function advance(now) {
-    const step = Math.min(.5, (now - last) / 1000);
+    const step = Math.min(.5, (now - last) / 1000), song = clips.music && songs.has(clips.music.id) && !audio.paused && !audio.seeking && audio.readyState > 2 ? audio.currentTime - clips.music.start : null, video = lead();
     last = now;
-    // Dengan lagu, lagunya yang menentukan waktu. Tanpa lagu, videonya. Jadi yang terdengar dan terlihat tidak pernah dipaksa melompat.
-    const song = clips.music && songs.has(clips.music.id) && !audio.paused && !audio.seeking && audio.readyState > 2 ? audio.currentTime - clips.music.start : null, real = song ?? lead();
-    clock += step;
-    if (real != null) clock += Math.abs(real - clock) < .5 ? (real - clock) * .15 : 0;
+    // Dengan lagu, lagunya yang menentukan waktu. Tanpa lagu, videonya: kalau video belum siap, waktu ikut menunggu, bukan lari duluan lalu memaksa video melompat.
+    if (song != null) clock += step + (Math.abs(song - clock) < .5 ? (song - clock) * .15 : 0);
+    else if (!video) clock += step;
+    else if (video.ready && Math.abs(video.at - clock) < .5) { clock = video.at; held = 0; }
+    else if ((held += step) > 3) clock += step;
     clock = Math.min(plan.total, clock);
     if (now - told > 80) { told = now; time = clock; }
     if (pace.frame(now - before > 42)) painted = '';
     before = now;
-    if (clock >= Math.min(plan.total, until)) { if (until < plan.total) clock = until; stop(); }
+    if (clock >= Math.min(plan.total, until) - .01) { clock = Math.min(plan.total, until); stop(); }
   }
   function tick(now) {
     if (playing) advance(now);
@@ -136,12 +160,16 @@
     if (!plan.total) return;
     until = end;
     if (clock >= plan.total - .02) clock = 0;
-    playing = true; painted = ''; pace.rest(); time = clock; last = before = performance.now(); told = 0;
+    playing = true; painted = ''; pace.rest(); time = clock; last = before = performance.now(); told = held = 0;
     for (const v of players.values()) delete v.dataset.silent;
     music(); paint();   // langsung di dalam sentuhan, supaya iPhone mengizinkan suara
     cancelAnimationFrame(frame); frame = requestAnimationFrame(tick);
   }
-  function stop() { playing = false; until = Infinity; time = clock; painted = ''; for (const v of players.values()) v.pause(); audio.pause(); cancelAnimationFrame(frame); schedule(); }
+  function stop() {
+    const video = playing && lead();
+    if (video?.ready && Math.abs(video.at - clock) < .1) clock = Math.min(plan.total, video.at);   // berhenti tepat di gambar yang terlihat
+    playing = false; until = Infinity; time = clock; painted = ''; for (const v of players.values()) v.pause(); audio.pause(); cancelAnimationFrame(frame); schedule();
+  }
   const seek = t => { stop(); time = clock = Math.min(plan.total, Math.max(0, t)); schedule(); };
   const playRange = async (a, b) => { stop(); await Promise.resolve(); clock = Math.max(0, a); start(b); };
   const playJoint = async i => { await Promise.resolve(); const s = plan.segs[i], n = plan.segs[i + 1]; if (n) playRange(n.start - .6, n.start + s.over + .6); };
@@ -177,7 +205,7 @@
     go(e); el.setPointerCapture(e.pointerId); el.addEventListener('pointermove', go); el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   }
   function strip(node, data) { const run = ([it, c]) => drawStrip(node, it, c.a, c.b); run(data); return { update: run }; }
-  function key(e) { if (e.code === 'Space' && !e.target.closest('input, button, select, summary, textarea')) { e.preventDefault(); playing ? stop() : start(); } }
+  function key(e) { if (isFullKey(e) && viewer) { e.preventDefault(); wide.toggle(viewer); } else if (e.code === 'Space' && !e.target.closest('input, button, select, summary, textarea')) { e.preventDefault(); playing ? stop() : start(); } }
 </script>
 
 <svelte:window onkeydown={key} />
@@ -185,16 +213,18 @@
 {#if movie.clips.length && clip && item}
   <main class="editor movie">
     <h1 class="hidden">Video</h1>
-    <section class="viewer" aria-label="Pratinjau video">
+    <section class={['viewer', wide.on && 'full']} bind:this={viewer} aria-label="Pratinjau video">
       <div class="viewbar">
         <button type="button" aria-label="Urungkan" title="Urungkan (Ctrl+Z)" disabled={store.movieLog.at < 1} onclick={() => store.jumpMovie(-1)}><Icon name="undo" /></button>
         <button type="button" aria-label="Ulangi" title="Ulangi (Ctrl+Shift+Z)" disabled={store.movieLog.at >= store.movieLog.list.length - 1} onclick={() => store.jumpMovie(1)}><Icon name="redo" /></button>
         <button type="button" class="playbutton" onclick={() => playing ? stop() : start()}>{playing ? 'Jeda' : 'Putar'}</button>
         <span class="clock">{clockText(time)} / {clockText(plan.total)}</span>
         <span class="meta">{full.width} × {full.height} px</span>
+        <button type="button" aria-pressed={wide.on} title="Layar penuh (F)" aria-label={wide.on ? 'Keluar dari layar penuh' : 'Layar penuh'} onclick={() => wide.toggle(viewer)}><Icon name={wide.on ? 'unfull' : 'full'} /></button>
       </div>
       <div class="surface" bind:contentRect={null, r => { if (r) box = { width: r.width, height: r.height }; }}>
         {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+        <div class="still live" bind:this={live} style:width="{full.width * k}px" style:height="{full.height * k}px" aria-hidden="true"></div>
         <canvas class="still" bind:this={canvas} style:width="{full.width * k}px" style:height="{full.height * k}px" aria-label="Pratinjau video"></canvas>
       </div>
       <div class="timeline">

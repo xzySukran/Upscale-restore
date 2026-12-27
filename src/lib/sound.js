@@ -7,8 +7,24 @@ export async function openSong(file) {
   const buffer = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await file.arrayBuffer()).catch(() => { throw new Error('File ini bukan audio yang bisa dibaca. Coba MP3, M4A, WAV, atau OGG.'); });
   if (buffer.duration > 900) throw new Error('Lagu maksimal 15 menit.');
   const id = `s${Date.now()}`;
-  songs.set(id, { buffer, url: URL.createObjectURL(new Blob([file], { type: file.type.startsWith('audio/') ? file.type : 'audio/mpeg' })) });
+  songs.set(id, { buffer, file, url: URL.createObjectURL(new Blob([file], { type: file.type.startsWith('audio/') ? file.type : 'audio/mpeg' })) });
   return { id, name: file.name.slice(0, 80), length: buffer.duration };
+}
+/** Ambil suara dari video tanpa mengubahnya, jadi cepat dan mutunya sama persis. Hasilnya M4A. */
+export async function extractSound(blob, name, onProgress, signal) {
+  const { Input, Output, Conversion, BlobSource, BufferTarget, Mp4OutputFormat, ALL_FORMATS } = await import('mediabunny'), input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    if (!await input.getPrimaryAudioTrack()) throw new Error('Video ini tidak punya suara.');
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+    const work = await Conversion.init({ input, output, video: { discard: true } });
+    if (!work.isValid) throw new Error('Suara di video ini tidak bisa diambil oleh browser Anda.');
+    work.onProgress = onProgress;
+    const stop = () => work.cancel();
+    signal?.addEventListener('abort', stop, { once: true });
+    await work.execute();
+    signal?.throwIfAborted();
+    return new File([output.target.buffer], `${name.replace(/\.[^.]*$/, '')}.m4a`, { type: 'audio/mp4' });
+  } finally { input.dispose(); }
 }
 /** Tinggi gelombang untuk digambar. */
 export function peaks(buffer, n = 600) {

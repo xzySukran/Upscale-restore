@@ -3,8 +3,8 @@
   import { Mixer } from '../engine/mix.js';
   import { frameState, layout } from '../lib/movie.js';
 
-  /** Contoh kecil memakai gambar klip sendiri. Diam di tengah gerak, dan bergerak saat disorot. movieOf(id): film mini untuk contoh itu. */
-  let { list, selected, pick, pictures, movieOf, moment } = $props();
+  /** clear: kembali ke keadaan sebelum efek dipasang. Contoh kecil memakai gambar klip sendiri. Diam di tengah gerak, dan bergerak saat disorot. movieOf(id): film mini untuk contoh itu. */
+  let { list, selected, pick, pictures, movieOf, moment, clear } = $props();
   const W = 184, H = 116;
   let grid = $state(), mixer = $state.raw(null), hot = $state(null);
   onMount(() => { try { mixer = new Mixer(); } catch { /* pemutar sudah memberi tahu */ } return () => mixer?.dispose(); });
@@ -32,6 +32,9 @@
 </script>
 
 <div class="film" bind:this={grid}>
+  <button type="button" class="frame pick none" aria-pressed={!selected} onclick={clear}>
+    <svg viewBox="0 0 184 116" aria-hidden="true"><circle cx="92" cy="58" r="27" /><path d="M73 77 111 39" /></svg><span class="name">Tanpa efek</span>
+  </button>
   {#each list as f (f.id)}
     <button type="button" class="frame pick" aria-pressed={selected === f.id} onclick={() => pick(f)} onpointerenter={() => hot = f.id} onpointerleave={() => hot = null} onfocus={() => hot = f.id} onblur={() => hot = null}>
       <canvas width={W} height={H} data-id={f.id} aria-hidden="true"></canvas><span class="name">{f.name}</span>

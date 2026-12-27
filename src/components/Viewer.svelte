@@ -6,6 +6,8 @@
   import { compose } from '../engine/overlay.js';
   import { loadHand, outSize, photoSize, present, slide } from '../engine/polaroid.js';
   import { prepare } from '../engine/prepare.js';
+  import { untouched } from '../lib/edit.js';
+  import { Full, isFullKey } from '../lib/full.svelte.js';
   import { colorShare, sampleColor } from '../lib/color.js';
   import { objectAt } from '../lib/objects.js';
   import { findPatch, insideRotated } from '../lib/ops.js';
@@ -14,18 +16,21 @@
   import Icon from './Icon.svelte';
 
   const MAX_PIXELS = 12e6;
-  let canvas = $state(), scroller = $state(), box = $state({ width: 0, height: 0 });
+  let viewer = $state(), canvas = $state(), scroller = $state(), box = $state({ width: 0, height: 0 });
   let split = $state(50), compare = $state(false), playing = $state(false), zoom = $state(1);
   let engine = $state.raw(null), failure = $state(''), frame = 0, ready = 0;
   let cursor = $state(null), action = null, live = null, space = $state(false);
 
-  const { item, edit, tool, brush, heal, crop } = $derived(store);
+  const wide = new Full();
+  const { item, edit, brush, heal, crop } = $derived(store), tool = $derived(wide.on ? 'preview' : store.tool);   // layar penuh hanya untuk melihat
   const short = $derived(item ? Math.min(item.width, item.height) : 1);
   // Alat yang menggambar di atas foto (kuas, potong, layer) memakai foto tanpa bingkai, jadi titiknya selalu tepat.
-  const framed = $derived(!!edit?.polaroid.style && ['effects', 'adjust', 'polaroid', 'export'].includes(tool));
+  const framed = $derived(!!edit?.polaroid.style && ['effects', 'adjust', 'polaroid', 'export', 'preview'].includes(tool));
   const shape = $derived(framed ? outSize(item, edit) : { width: item.width, height: item.height });
   const fit = $derived(item ? Math.max(.001, Math.min(box.width / shape.width, box.height / shape.height)) : 1);
   const view = $derived({ width: Math.max(1, Math.round(shape.width * fit * zoom)), height: Math.max(1, Math.round(shape.height * fit * zoom)) });
+  // Video tanpa editan diputar langsung oleh browser. Mesin efek baru dipakai setelah ada yang diubah.
+  const direct = $derived(item?.kind === 'video' && playing && !compare && untouched(edit));
   const pace = new Pace(), shrink = shrinker();
   let sharp = $state(pace.scale);   // ketajaman pratinjau selama video diputar
   /** Piksel kanvas = piksel layar, jadi pratinjau tidak pernah diregangkan browser. */
@@ -44,7 +49,7 @@
     try { engine = new Engine(); } catch (err) { failure = err.message; }
     const lost = e => { e.preventDefault(); failure = 'Kartu grafis terputus. Muat ulang halaman untuk melanjutkan.'; };
     engine?.canvas.addEventListener('webglcontextlost', lost);
-    return () => { cancelAnimationFrame(frame); engine?.canvas.removeEventListener('webglcontextlost', lost); engine?.dispose(); };
+    return () => { wide.close(); cancelAnimationFrame(frame); engine?.canvas.removeEventListener('webglcontextlost', lost); engine?.dispose(); };
   });
 
   function paint() {
@@ -96,7 +101,9 @@
     }
     let alive = true, handle;
     shownItem = source; ready = 1;
-    let shown = 0;
+    let shown = 0, painted = 0;
+    source.className = 'raw';
+    canvas.before(source);
     const load = () => {
       const { width: w, height: h } = untrack(() => framed ? photoSize(item, $state.snapshot(edit), paper.width, paper.height, 4096) : paper);
       engine.setSource(shrink(source, Math.max(w, h)), width, height);
@@ -107,7 +114,8 @@
         // Browser menghitung frame yang lewat. Lebih dari satu sejak terakhir berarti pratinjau tidak terkejar.
         if (meta && !source.paused && shown && pace.frame(meta.presentedFrames - shown > 1)) sharp = pace.scale;
         shown = meta?.presentedFrames ?? 0;
-        load(); schedule();
+        if (!untrack(() => direct)) { load(); schedule(); }
+        else if (!narrow.matches && now - painted > 1000) { painted = now; load(); schedule(); }   // untuk histogram
       }
       handle = source.requestVideoFrameCallback(next);
     };
@@ -116,7 +124,7 @@
     const sync = () => { playing = !source.paused; pace.rest(); shown = 0; if (source.paused) tick().then(refresh); };
     source.addEventListener('play', sync); source.addEventListener('pause', sync);
     source.play().catch(() => {});
-    return () => { alive = false; refresh = null; source.cancelVideoFrameCallback(handle); source.pause(); source.removeEventListener('play', sync); source.removeEventListener('pause', sync); };
+    return () => { alive = false; refresh = null; source.cancelVideoFrameCallback(handle); source.pause(); source.remove(); source.removeEventListener('play', sync); source.removeEventListener('pause', sync); };
   });
   let shownItem = null, refresh = null;
   $effect(() => { void paper; if (item?.kind === 'video' && !playing) untrack(() => refresh?.()); });
@@ -126,7 +134,7 @@
   $effect(() => { if (engine && item && layers3) { prepare(engine, item, untrack(() => $state.snapshot(edit))); schedule(); } });
   $effect(() => { if (edit) store.record(JSON.stringify(edit)); void [item, split, compare, paper, engine, framed]; schedule(); });
   $effect(() => { if (item && edit) store.work(item.id, $state.snapshot(edit.ops)); });
-  $effect(() => { void [item?.id, item?.width, item?.height, tool]; untrack(() => store.resetCrop()); });
+  $effect(() => { void [item?.id, item?.width, item?.height, store.tool]; untrack(() => store.resetCrop()); });
   $effect(() => { void item?.id; zoom = 1; });
 
   // Cari warna-warna pilihan di gambar. Untuk video, frame yang tampil terus diperiksa dan temuannya diingat.
@@ -288,6 +296,8 @@
 
   function key(e) {
     if (e.target.closest('input:not([type=range]):not([type=checkbox]), textarea, select')) return;
+    if (e.type === 'keydown' && isFullKey(e)) { e.preventDefault(); wide.toggle(viewer); return; }
+    if (wide.on && item.kind === 'video' && e.code === 'Space' && !e.target.closest('button')) { e.preventDefault(); if (e.type === 'keydown' && !e.repeat) playing ? item.source.pause() : item.source.play(); return; }
     if (e.code === 'Space' && !e.target.closest('button, summary, a')) { space = e.type === 'keydown'; e.preventDefault(); return; }
     if (e.type === 'keyup') { if (e.key === '\\') compare = false; return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -299,13 +309,13 @@
 
 <svelte:window onkeydown={key} onkeyup={key} />
 
-<section class="viewer" aria-label="Pratinjau">
+<section class={['viewer', wide.on && 'full']} bind:this={viewer} aria-label="Pratinjau">
   <div class="viewbar">
-    <button type="button" aria-label="Urungkan" title="Urungkan (Ctrl+Z)" disabled={!store.past?.at} onclick={() => store.undo()}><Icon name="undo" /></button>
-    <button type="button" aria-label="Ulangi" title="Ulangi (Ctrl+Shift+Z)" disabled={!store.past || store.past.at >= store.past.list.length - 1} onclick={() => store.redo()}><Icon name="redo" /></button>
+    <button type="button" class="editing" aria-label="Urungkan" title="Urungkan (Ctrl+Z)" disabled={!store.past?.at} onclick={() => store.undo()}><Icon name="undo" /></button>
+    <button type="button" class="editing" aria-label="Ulangi" title="Ulangi (Ctrl+Shift+Z)" disabled={!store.past || store.past.at >= store.past.list.length - 1} onclick={() => store.redo()}><Icon name="redo" /></button>
     <button type="button" aria-pressed={compare} aria-label="Bandingkan sebelum dan sesudah" title="Tahan \ untuk melihat aslinya" onclick={() => { compare = !compare; split = 50; }}>Bandingkan</button>
     {#if item.kind === 'video'}<button type="button" onclick={() => playing ? item.source.pause() : item.source.play()}>{playing ? 'Jeda' : 'Putar'}</button>
-      <button type="button" title="Pangkas, slow motion, musik, transisi, dan animasi" onclick={() => store.openInMovie(item.id)}>Pangkas dan transisi</button>{/if}
+      <button type="button" class="editing" title="Pangkas, slow motion, musik, transisi, dan animasi" onclick={() => store.openInMovie(item.id)}>Pangkas dan transisi</button>{/if}
     <span class="meta">{shape.width} × {shape.height} px</span>
     <span class="zoomer">
       <button type="button" aria-label="Perkecil" onclick={() => zoomTo(zoom / 1.4)}>−</button>
@@ -313,12 +323,13 @@
       <button type="button" aria-label="Perbesar" onclick={() => zoomTo(zoom * 1.4)}>+</button>
       <button type="button" onclick={() => zoom = 1}>Pas</button>
     </span>
-    <button type="button" aria-label="Reset semua edit" onclick={() => store.reset()}>Reset</button>
+    <button type="button" aria-pressed={wide.on} title="Layar penuh (F)" aria-label={wide.on ? 'Keluar dari layar penuh' : 'Layar penuh'} onclick={() => wide.toggle(viewer)}><Icon name={wide.on ? 'unfull' : 'full'} /></button>
+    <button type="button" class="editing" aria-label="Reset semua edit" onclick={() => store.reset()}>Reset</button>
   </div>
   <div class="surface" bind:contentRect={null, r => { if (r) box = { width: r.width, height: r.height }; }}>
     {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
     <div class="scroller" bind:this={scroller} onwheel={wheel}>
-      <div class={['picture', tool, (space || action?.pan) && 'pan', drawing && 'nocursor']} style:width="{view.width}px" style:height="{view.height}px">
+      <div class={['picture', tool, (space || action?.pan) && 'pan', drawing && 'nocursor', direct && 'direct']} style:width="{view.width}px" style:height="{view.height}px">
         <canvas bind:this={canvas} style:transform={tool === 'crop' && crop.angle ? `rotate(${crop.angle}deg)` : null} aria-label="Hasil edit {item.name}"
           onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => cursor = null}></canvas>
         {#if tool === 'light' && edit.sun.on}<span class="sun" style:left="{edit.sun.x * 100}%" style:top="{edit.sun.y * 100}%"></span>{/if}
