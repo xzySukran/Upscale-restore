@@ -89,6 +89,17 @@ export async function openMedia(file) {
   return { kind, blob, url: null, source, preview, width, height };
 }
 
+/** Ganti sumber pratinjau dengan salinan yang lebih ringan. `blob` tetap file asli, dan itulah yang dipakai export, slow motion, dan suara. */
+export async function useCopy(media, copy) {
+  const url = URL.createObjectURL(copy);
+  try {
+    const source = await loadVideo(url);
+    if (!source.videoWidth || Math.abs(source.duration - media.source.duration) > 1.5) throw new Error('Salinan tidak cocok');
+    closeMedia(media);
+    return { ...media, url, source, preview: source };
+  } catch (err) { console.warn(err); URL.revokeObjectURL(url); return media; }
+}
+
 export function closeMedia({ kind, url, source, preview }) {
   if (kind === 'video') { source.pause(); source.removeAttribute('src'); source.load(); URL.revokeObjectURL(url); }
   else { source.close(); preview.close(); }

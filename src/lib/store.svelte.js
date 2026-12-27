@@ -1,8 +1,9 @@
 import { assets } from '../engine/layers.js';
 import { LABELS, lookOf, newColor, newEdit, newMask } from './edit.js';
-import { closeMedia, openMedia } from './media.js';
+import { closeMedia, openMedia, useCopy } from './media.js';
 import { newClip, newMovie } from './movie.js';
 import { newCollage } from './collage.js';
+import { previewCopy } from './proxy.js';
 import { applyOps, movePoint, sizeAfter } from './ops.js';
 import { LIMIT, loadSaved, storeSaved } from './saved.js';
 import { readScene } from './scene.js';
@@ -33,6 +34,7 @@ class Store {
   histogram = $state.raw(null);
   job = $state(null);              // { label, progress, cancel }
   opening = $state(0);             // file yang sedang dibuka
+  copying = $state(null);          // { progress, skip }: salinan pratinjau untuk iPhone
   notice = $state(null);
   history = $state.raw({});        // id -> { list: [{ label, json }], at }
   #nextId = 1;
@@ -54,7 +56,7 @@ class Store {
     for (const file of files) {
       this.opening++;
       try {
-        const base = await openMedia(file), id = this.#nextId++;
+        const base = await this.#light(await openMedia(file)), id = this.#nextId++;
         this.edits[id] = newEdit();
         this.history = { ...this.history, [id]: { list: [{ label: 'Buka file', json: JSON.stringify(newEdit()) }], at: 0 } };
         this.items = [...this.items, { id, name: file.name, ...base, base, scene: null, reading: true }];
@@ -65,6 +67,16 @@ class Store {
       } catch (err) { this.say(`${file.name}: ${err.message}`, 'error'); } finally { this.opening--; }
     }
     return opened;
+  }
+
+  /** Video yang berat diputar di perangkat ini diberi salinan pratinjau. */
+  async #light(media) {
+    if (media.kind !== 'video') return media;
+    const abort = new AbortController();
+    try {
+      const copy = await previewCopy(media.blob, p => { this.copying = { progress: p, skip: () => abort.abort() }; }, abort.signal);
+      return copy ? await useCopy(media, copy) : media;
+    } finally { this.copying = null; }
   }
 
   async #read(id, aim = true) {
@@ -318,6 +330,7 @@ class Store {
   }
   /** Lanjut dari Upscale: foto ke Editor, video ke halaman Video. Yang dibuka salinannya, jadi menutup salah satu tidak merusak yang lain. */
   async goOn(u) {
+    if (this.opening) return;   // masih menyiapkan yang tadi
     const { blob, kind } = u.result ?? u.media, before = this.#sent.get(blob);
     const id = this.items.some(i => i.id === before) ? before : (await this.add([new File([blob], u.name)], true))[0];
     if (id == null) return;

@@ -99,7 +99,7 @@
     {#if store.job.cancel}<button type="button" onclick={store.job.cancel}>Batalkan</button>{/if}
   </div>
 {:else if store.opening}
-  <div class="job" role="status"><span>Membuka file…</span><progress></progress></div>
+  <div class="job" role="status">{#if store.copying}<span>Menyiapkan pratinjau yang lancar {Math.round(store.copying.progress * 100)}%</span><progress value={store.copying.progress}></progress><button type="button" onclick={store.copying.skip}>Lewati</button>{:else}<span>Membuka file…</span><progress></progress>{/if}</div>
 {:else if store.notice}
   <div class="job {store.notice.kind}" role={store.notice.kind === 'error' ? 'alert' : 'status'}>
     <span>{store.notice.text}</span><button type="button" onclick={() => store.notice = null}>Tutup</button>
