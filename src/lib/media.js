@@ -56,6 +56,15 @@ async function lengthOf(video) {
   return video.duration;
 }
 
+/** Rekaman HP sering punya suara sedikit lebih panjang dari gambarnya. Yang dipakai panjang gambarnya, supaya video tidak berakhir dengan gambar diam. */
+async function pictureLength(blob, whole) {
+  const { Input, BlobSource, ALL_FORMATS } = await import('mediabunny'), input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack(), seconds = await track.computeDuration() - Math.max(0, await track.getFirstTimestamp());
+    return seconds > .2 && seconds < whole ? seconds : whole;
+  } catch { return whole; } finally { input.dispose(); }
+}
+
 export async function openMedia(file) {
   const type = sniff(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
   if (!type) throw new Error('Jenis file tidak didukung. Gunakan JPG, PNG, WebP, AVIF, MP4, MOV, atau WebM.');
@@ -69,7 +78,7 @@ export async function openMedia(file) {
     try {
       const source = await loadVideo(url);
       if (!source.videoWidth) throw new Error('File ini tidak berisi gambar video.');
-      return { kind, blob, url, source, preview: source, width: source.videoWidth, height: source.videoHeight, duration: await lengthOf(source) };
+      return { kind, blob, url, source, preview: source, width: source.videoWidth, height: source.videoHeight, duration: await pictureLength(blob, await lengthOf(source)) };
     } catch (err) { URL.revokeObjectURL(url); throw err; }
   }
   const source = await createImageBitmap(blob).catch(() => { throw new Error('Foto ini rusak atau tidak bisa dibaca.'); });

@@ -22,7 +22,7 @@
   const TABS = [['clip', 'Klip', 'crop'], ['transition', 'Transisi', 'swap'], ['animation', 'Animasi', 'motion'], ['music', 'Musik', 'music'], ['export', 'Export', 'export']];
   let tab = $state('clip'), canvas = $state(), box = $state({ width: 0, height: 0 }), time = $state(0), playing = $state(false), joint = $state(0), failure = $state(''), pictures = $state.raw([]);
   // clock = waktu sebenarnya, maju tiap frame. time = salinannya untuk tampilan, cukup 12 kali per detik supaya panel tidak ikut membebani.
-  let stage, mixer, audio, frame = 0, clock = 0, last = 0, before = 0, told = 0, held = 0, until = Infinity;
+  let stage, mixer, audio, frame = 0, clock = 0, last = 0, before = 0, told = 0, turn = 0, until = Infinity;
   const pace = new Pace();
   const players = new Map(), wide = new Full();
   let live = $state(), viewer = $state();
@@ -64,26 +64,41 @@
     const v = player(s), want = Math.min(s.map.source(Math.max(0, local)), Math.max(0, (v.duration || 1e9) - .02)), loud = Math.min(1, Math.max(0, s.clip.volume / 100 * gain));
     if (!moving) {
       if (!v.paused) v.pause();
-      if (Math.abs(v.currentTime - want) > .012 && !v.seeking) v.currentTime = want;
+      const near = v.ended && want > v.duration - .25;   // sudah di gambar terakhir
+      if (!near && Math.abs(v.currentTime - want) > .012 && !v.seeking) v.currentTime = want;
       return v;
     }
     if (Math.abs(v.volume - loud) > .01) v.volume = loud;
     const muted = !loud || !!v.dataset.silent;
     if (v.muted !== muted) v.muted = muted;
-    // Melompat (seek) membuat gambar tersendat. Selisih kecil dikejar dengan sedikit mengubah kecepatan; lompat hanya bila sudah jauh.
-    // Yang dikejar hanya lagu atau pasangan transisinya. Video yang tampil sendirian berjalan apa adanya.
-    const off = want - v.currentTime, pull = Math.abs(off) > .08 && (clips.music || !lead()) ? Math.max(-.08, Math.min(.08, off * .5)) : 0, rate = Math.min(4, Math.max(.0625, speedAt(s.clip, want) * (1 + pull)));
+    const off = want - v.currentTime, solo = !clips.music && !!lead();
+    // Lompat ke posisi yang benar cukup sekali, saat Putar ditekan. Sesudah itu video berjalan apa adanya dan garis waktu yang mengikutinya.
+    // Status "siap" dari browser tidak dipakai: iPhone sering melaporkan belum siap padahal videonya sudah jalan.
+    if (v.turn !== turn) { v.turn = turn; v.jumped = performance.now(); if (Math.abs(off) > .05) v.currentTime = want; }
+    else if (!solo && Math.abs(off) > 1 && !v.seeking && performance.now() - v.jumped > 3000) { v.jumped = performance.now(); v.currentTime = want; }
+    // Dengan lagu atau di tengah transisi, selisih kecil dikejar dengan sedikit mengubah kecepatan.
+    const pull = !solo && Math.abs(off) > .08 ? Math.max(-.08, Math.min(.08, off * .5)) : 0, rate = Math.min(4, Math.max(.0625, speedAt(s.clip, want) * (1 + pull)));
     if (Math.abs(v.playbackRate - rate) > .025) v.playbackRate = rate;
-    if (Math.abs(off) > .7 && !v.seeking && performance.now() - (v.jumped ?? -1e4) > 1500) { v.jumped = performance.now(); v.currentTime = want; }
     if (v.paused && !v.ended) run(v);
     return v;
+  }
+  /** iPhone kadang menahan gambar di frame lama walaupun videonya berjalan. Pancing ulang dekodernya, paling banyak tiga kali. */
+  function unstick(v) {
+    const now = performance.now(), frames = v.shown ?? 0;
+    if (v.seen !== frames || v.watched !== turn) { if (v.watched !== turn) v.nudges = 0; Object.assign(v, { seen: frames, seenAt: now, watched: turn }); return; }
+    if (now - v.seenAt < 1500 || v.nudges >= 3 || v.ended) return;
+    v.nudges++; v.seenAt = now;
+    v.currentTime += .01;
+    run(v);
   }
   /** Satu video tampil sendirian (bukan foto, bukan di tengah transisi): dialah yang menentukan waktu. */
   function lead() {
     const i = plan.segs.findLastIndex(s => s.start <= clock + 1e-6), s = plan.segs[i];
     if (!s || i && clock < s.start + plan.segs[i - 1].over || items.find(x => x.id === s.clip.itemId)?.kind !== 'video') return null;
     const v = players.get(s.clip.id);
-    return v && !v.ended ? { at: s.start + s.map.result(v.currentTime), ready: !v.paused && !v.seeking && v.readyState >= 3 } : null;
+    if (!v || v.turn !== turn) return null;
+    if (v.ended && !v.seeking) return { at: s.start + s.length, moving: true };   // gambarnya habis, garis waktu ikut selesai
+    return { at: s.start + s.map.result(v.currentTime), moving: !v.paused && !v.seeking };
   }
   const near1 = (a, b) => Math.max(a, b) / Math.min(a, b) < 1.012;
   let painted = '', backdrop = 0;
@@ -96,21 +111,22 @@
     const plain = !st.segB && !(clips.pulse && clips.music) && !['in', 'out'].some(k => st.segA.clip[k].id) && !st.segA.clip.loop;
     // Klip tanpa editan diputar langsung oleh browser, sama lancarnya dengan memutar file aslinya.
     const direct = plain && first?.kind === 'video' && untouched(edits[first.id]), exact = direct && near1(first.width / first.height, full.width / full.height);
-    const q = playing ? direct ? .3 : pace.scale : 1, view = { width: Math.max(2, Math.round(size.width * q)), height: Math.max(2, Math.round(size.height * q)), fit: clips.fit, back: clips.back, seed: st.seed };
+    const q = direct ? .3 : playing ? pace.scale : 1, view = { width: Math.max(2, Math.round(size.width * q)), height: Math.max(2, Math.round(size.height * q)), fit: clips.fit, back: clips.back, seed: st.seed };
     const draw = (s, local, slot, gain) => {
       const it = of(s);
       if (!it) return null;
       if (it.kind === 'image') return stage.draw(slot, it, edits[it.id], null, view);
       const v = sync(s, local, playing, gain);
       busy.add(s.clip.id);
-      if (v.readyState < 2) return null;
-      if (playing && direct) {
+      if (direct && v.videoWidth) {
         v.classList.toggle('fill', exact || clips.fit === 'cover');
         show(v);
+        if (playing) unstick(v);
         // Kanvas di bawahnya hanya perlu mengisi latar di kiri-kanan atau atas-bawah video.
-        if (exact || clips.fit === 'cover' || performance.now() - backdrop < 900) return null;
+        if (exact || clips.fit === 'cover' || v.readyState < 2 || playing && performance.now() - backdrop < 900) return null;
         backdrop = performance.now();
-      } else if (playing && plain) {   // frame yang sama tidak perlu diolah dua kali
+      } else if (v.readyState < 2 && (v.paused || !v.shown)) return null;
+      else if (playing && plain) {   // frame yang sama tidak perlu diolah dua kali
         const key = `${s.clip.id}|${v.shown ?? 0}|${Math.floor(v.currentTime * 5)}|${view.width}`;
         if (key === painted) return null;
         painted = key;
@@ -124,21 +140,20 @@
     if (!a) return;
     if (canvas.width !== view.width || canvas.height !== view.height) Object.assign(canvas, { width: view.width, height: view.height });
     canvas.getContext('2d', { alpha: false }).drawImage(plain ? a : mixer.render(a, b, b ? st : { ...st, b: null }, view.width, view.height), 0, 0);
-    if (!(playing && direct)) show(null);
+    if (!direct) show(null);
   }
   function advance(now) {
-    const step = Math.min(.5, (now - last) / 1000), song = clips.music && songs.has(clips.music.id) && !audio.paused && !audio.seeking && audio.readyState > 2 ? audio.currentTime - clips.music.start : null, video = lead();
+    const step = Math.min(.5, (now - last) / 1000), song = clips.music && songs.has(clips.music.id) && !audio.paused && !audio.seeking && audio.currentTime > clips.music.start ? audio.currentTime - clips.music.start : null, video = lead();
     last = now;
-    // Dengan lagu, lagunya yang menentukan waktu. Tanpa lagu, videonya: kalau video belum siap, waktu ikut menunggu, bukan lari duluan lalu memaksa video melompat.
+    // Dengan lagu, lagunya yang menentukan waktu. Tanpa lagu, videonya: kalau video belum siap, waktu ikut menunggu.
     if (song != null) clock += step + (Math.abs(song - clock) < .5 ? (song - clock) * .15 : 0);
     else if (!video) clock += step;
-    else if (video.ready && Math.abs(video.at - clock) < .5) { clock = video.at; held = 0; }
-    else if ((held += step) > 3) clock += step;
+    else if (video.moving) clock = Math.max(clock, video.at);
     clock = Math.min(plan.total, clock);
     if (now - told > 80) { told = now; time = clock; }
     if (pace.frame(now - before > 42)) painted = '';
     before = now;
-    if (clock >= Math.min(plan.total, until) - .01) { clock = Math.min(plan.total, until); stop(); }
+    if (clock >= Math.min(plan.total, until) - .01) { clock = Math.min(plan.total, until); stop(true); }
   }
   function tick(now) {
     if (playing) advance(now);
@@ -159,15 +174,16 @@
   function start(end = Infinity) {
     if (!plan.total) return;
     until = end;
-    if (clock >= plan.total - .02) clock = 0;
-    playing = true; painted = ''; pace.rest(); time = clock; last = before = performance.now(); told = held = 0;
+    turn++;
+    if (clock >= plan.total - .15) clock = 0;   // sudah di ujung: ulang dari awal
+    playing = true; painted = ''; pace.rest(); time = clock; last = before = performance.now(); told = 0;
     for (const v of players.values()) delete v.dataset.silent;
     music(); paint();   // langsung di dalam sentuhan, supaya iPhone mengizinkan suara
     cancelAnimationFrame(frame); frame = requestAnimationFrame(tick);
   }
-  function stop() {
-    const video = playing && lead();
-    if (video?.ready && Math.abs(video.at - clock) < .1) clock = Math.min(plan.total, video.at);   // berhenti tepat di gambar yang terlihat
+  function stop(atEnd = false) {
+    const video = playing && !atEnd && lead();
+    if (video?.moving && Math.abs(video.at - clock) < .1) clock = Math.min(plan.total, video.at);   // berhenti tepat di gambar yang terlihat
     playing = false; until = Infinity; time = clock; painted = ''; for (const v of players.values()) v.pause(); audio.pause(); cancelAnimationFrame(frame); schedule();
   }
   const seek = t => { stop(); time = clock = Math.min(plan.total, Math.max(0, t)); schedule(); };

@@ -53,3 +53,9 @@ Ctrl+Z urungkan, Ctrl+Shift+Z ulangi, `[` dan `]` ukuran kuas, `+` `-` `0` zoom,
 ## Pihak ketiga
 
 BiSeNet (MIT, CoinCheung; bobot dilatih pada COCO-Stuff), ONNX Runtime Web (MIT), Mediabunny (MPL-2.0), Archivo dan Caveat (OFL-1.1), Svelte dan Vite (MIT).
+
+## Lisensi
+
+[MIT dengan Commons Clause](./LICENSE). Siapa saja boleh memakai, mempelajari, mengubah, dan membagikan Photo.AI secara gratis, asalkan pemberitahuan lisensinya disertakan. Photo.AI dan versi ubahannya **tidak boleh dijual**, termasuk sebagai layanan berbayar. Foto dan video yang Anda buat dengannya sepenuhnya milik Anda.
+
+Bagian pihak ketiga di atas tetap mengikuti lisensinya masing-masing.
